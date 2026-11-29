@@ -989,4 +989,237 @@ describe('Inkwell API', () => {
       expect(await find({}, as(lectora))).toHaveLength(3);
     });
   });
+  describe('comentarios, listas, seguir autores y novedades', () => {
+    const ESCRIBE = 'a7a7a7a7-a7a7-4a7a-8a7a-a7a7a7a7a7a7';
+    const LEE = 'b8b8b8b8-b8b8-4b8b-8b8b-b8b8b8b8b8b8';
+    const MENOR = 'c9c9c9c9-c9c9-4c9c-8c9c-c9c9c9c9c9c9';
+    const as = (t: string) => ({ Authorization: `Bearer ${t}` });
+    /** Una fecha de nacimiento de hace `years` años. */
+    const born = (years: number) => `${new Date().getUTCFullYear() - years}-01-01`;
+    const comments = '/stories/hilo-de-prueba/chapters/1/comments';
+    let escribe: string;
+    let lee: string;
+    let menor: string;
+    /** El id del primer párrafo del capítulo (el ancla de los comentarios por párrafo). */
+    let parrafo: string;
+
+    beforeAll(async () => {
+      escribe = await token(ESCRIBE, 'escribe.hilo@example.com', { meta: { handle: 'escribe.hilo', birthdate: '1990-02-02' } });
+      lee = await token(LEE, 'lee.hilo@example.com', { meta: { handle: 'lee.hilo', birthdate: '1996-06-06' } });
+      menor = await token(MENOR, 'menor.hilo@example.com', { meta: { handle: 'menor.hilo', birthdate: born(14) } });
+      for (const t of [escribe, lee, menor]) await http().get('/me').set(as(t)).expect(200);
+      for (const [title, rating] of [['Hilo de prueba', 'Todo público'], ['Hilo adulto', '+18']]) {
+        const res = await http().post('/stories').set(as(escribe)).send({ title, genre: 'Drama', rating }).expect(201);
+        await http().post(`/stories/${res.body.slug}/chapters`).set(as(escribe))
+          .send({ title: 'Uno', publish: true, content: [{ type: 'p', text: 'Primer párrafo.' }, { type: 'p', text: 'Segundo párrafo.' }] }).expect(201);
+      }
+      const chapter = await http().get('/stories/hilo-de-prueba/chapters/1').expect(200);
+      parrafo = chapter.body.content[0].id;
+      expect(parrafo).toMatch(/^[A-Za-z0-9_-]+$/);
+    });
+
+    it('comentarios: leer sin cuenta, escribir con cuenta, y la etiqueta Autor/a también al editar', async () => {
+      expect((await http().get(comments).expect(200)).body).toEqual({ total: 0, more: false, comments: [] });
+      await http().post(comments).send({ body: 'Hola' }).expect(401);
+      await http().post(comments).set(as(lee)).send({ body: 'Hola', extra: true }).expect(400);
+      await http().post(comments).set(as(lee)).send({ body: '   ' }).expect(400);
+      await http().post(comments).set(as(lee)).send({ body: 'x'.repeat(2001) }).expect(400);
+
+      const root = await http().post(comments).set(as(lee)).send({ body: '¡Me encantó!' }).expect(201);
+      expect(root.body).toMatchObject({ body: '¡Me encantó!', mine: true, deleted: false, author: { handle: 'lee.hilo', isStoryAuthor: false } });
+      expect(root.body).not.toHaveProperty('authorId');
+
+      const reply = await http().post(comments).set(as(escribe)).send({ body: 'Gracias', parentId: root.body.id }).expect(201);
+      expect(reply.body.author).toMatchObject({ handle: 'escribe.hilo', isStoryAuthor: true });
+      // Responder a una respuesta cuelga del mismo comentario principal (un solo nivel).
+      const nested = await http().post(comments).set(as(lee)).send({ body: 'De nada', parentId: reply.body.id }).expect(201);
+      const list = await http().get(comments).expect(200);
+      expect(list.body.total).toBe(3);
+      expect(list.body.comments).toHaveLength(1);
+      expect(list.body.comments[0].replies.map((r: { id: string }) => r.id)).toEqual([reply.body.id, nested.body.id]);
+
+      const edited = await http().patch(`/comments/${reply.body.id}`).set(as(escribe)).send({ body: 'Gracias por leer' }).expect(200);
+      expect(edited.body).toMatchObject({ body: 'Gracias por leer', edited: true, author: { isStoryAuthor: true } });
+
+      // Lo ajeno no se puede tocar, y no se confirma que exista.
+      await http().patch(`/comments/${root.body.id}`).set(as(escribe)).send({ body: 'Cambio' }).expect(404);
+      await http().delete(`/comments/${root.body.id}`).set(as(escribe)).expect(404);
+      await http().patch('/comments/no-es-un-id').set(as(escribe)).send({ body: 'Cambio' }).expect(404);
+    });
+
+    it('comentarios por párrafo: se cuentan por párrafo y uno que no existe se rechaza', async () => {
+      const made = await http().post(comments).set(as(lee)).send({ body: 'Qué frase', block: parrafo }).expect(201);
+      expect(made.body.block).toBe(parrafo);
+      await http().post(comments).set(as(lee)).send({ body: 'Otro', block: 'no-existe' }).expect(400);
+      await http().get(comments).query({ block: 'con espacios' }).expect(400);
+      const only = await http().get(comments).query({ block: parrafo }).expect(200);
+      expect(only.body.comments.map((c: { id: string }) => c.id)).toEqual([made.body.id]);
+      const counts = await http().get(`${comments}/counts`).expect(200);
+      expect(counts.body.byBlock).toEqual({ [parrafo]: 1 });
+    });
+
+    it('borrar un comentario deja "eliminado" en su lugar, con o sin respuestas, y es idempotente', async () => {
+      const before = (await http().get(comments).expect(200)).body;
+      const root = before.comments.find((c: { replies: unknown[] }) => c.replies.length > 0);
+      await http().delete(`/comments/${root.id}`).set(as(lee)).expect(204);
+      await http().delete(`/comments/${root.id}`).set(as(lee)).expect(204);
+      const after = (await http().get(comments).expect(200)).body;
+      const gone = after.comments.find((c: { id: string }) => c.id === root.id);
+      expect(gone).toMatchObject({ deleted: true, body: '', author: null, mine: false });
+      expect(gone.replies).toHaveLength(2);
+      expect(after.total).toBe(before.total - 1);
+      // El texto se borra de la base, no solo de la respuesta.
+      const [row] = await db.select().from(schema.comments).where(eq(schema.comments.id, root.id));
+      expect(row.body).toBe('');
+      // Lo borrado ya no se edita.
+      await http().patch(`/comments/${root.id}`).set(as(lee)).send({ body: 'Vuelvo' }).expect(404);
+
+      // Sin respuestas también se queda en su lugar, y deja de contar en el párrafo.
+      const para = (await http().get(comments).query({ block: parrafo }).expect(200)).body.comments[0];
+      await http().delete(`/comments/${para.id}`).set(as(lee)).expect(204);
+      const still = (await http().get(comments).query({ block: parrafo }).expect(200)).body;
+      expect(still.comments).toEqual([expect.objectContaining({ id: para.id, deleted: true, body: '', replies: [] })]);
+      expect(still.total).toBe(0);
+      expect((await http().get(`${comments}/counts`).expect(200)).body.byBlock).toEqual({});
+    });
+
+    it('comentarios: solo de lo que te toca leer por edad', async () => {
+      await http().get('/stories/hilo-adulto/chapters/1/comments').set(as(menor)).expect(404);
+      await http().get('/stories/hilo-adulto/chapters/1/comments').expect(404);
+      await http().post('/stories/hilo-adulto/chapters/1/comments').set(as(menor)).send({ body: 'Hola' }).expect(404);
+      await http().get(comments).set(as(menor)).expect(200);
+    });
+
+    it('listas de lectura: privadas por defecto, sin duplicados y solo lo que puedes ver', async () => {
+      await http().post('/me/lists').send({ name: 'Para el verano' }).expect(401);
+      await http().post('/me/lists').set(as(lee)).send({ name: 'Para el verano', color: 'rojo' }).expect(400);
+      await http().post('/me/lists').set(as(lee)).send({ name: 'x'.repeat(61) }).expect(400);
+      const made = await http().post('/me/lists').set(as(lee)).send({ name: 'Para el verano' }).expect(201);
+      expect(made.body).toMatchObject({ name: 'Para el verano', isPublic: false, stories: 0 });
+      const id = made.body.id as string;
+      await http().post('/me/lists').set(as(lee)).send({ name: 'PARA EL VERANO' }).expect(409);
+
+      await http().put(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(lee)).expect(200);
+      await http().put(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(lee)).expect(200);
+      await http().put(`/me/lists/${id}/stories/hilo-adulto`).set(as(lee)).expect(404);
+      const mine = await http().get('/me/lists').query({ story: 'hilo-de-prueba' }).set(as(lee)).expect(200);
+      expect(mine.body).toEqual([expect.objectContaining({ id, stories: 1, hasStory: true })]);
+
+      // Privada: para nadie más existe.
+      await http().get(`/lists/${id}`).expect(404);
+      await http().get(`/lists/${id}`).set(as(escribe)).expect(404);
+      expect((await http().get('/lists').query({ user: 'lee.hilo' }).expect(200)).body).toEqual([]);
+      // Y nadie más la puede cambiar.
+      await http().patch(`/me/lists/${id}`).set(as(escribe)).send({ isPublic: true }).expect(404);
+      await http().put(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(escribe)).expect(404);
+      await http().delete(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(escribe)).expect(404);
+
+      await http().patch(`/me/lists/${id}`).set(as(lee)).send({}).expect(400);
+      await http().patch(`/me/lists/${id}`).set(as(lee)).send({ isPublic: true }).expect(200);
+      const shared = await http().get(`/lists/${id}`).expect(200);
+      expect(shared.body).toMatchObject({ name: 'Para el verano', mine: false, owner: { handle: 'lee.hilo' } });
+      expect(shared.body.stories.map((s: { slug: string }) => s.slug)).toEqual(['hilo-de-prueba']);
+      expect(shared.body).not.toHaveProperty('userId');
+      expect((await http().get('/lists').query({ user: 'lee.hilo' }).expect(200)).body).toEqual([expect.objectContaining({ id, stories: 1 })]);
+
+      await http().delete(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(lee)).expect(200);
+      await http().delete(`/me/lists/${id}/stories/hilo-de-prueba`).set(as(lee)).expect(200);
+      await http().delete(`/me/lists/${id}`).set(as(escribe)).expect(204);
+      await http().get(`/me/lists/${id}`).set(as(lee)).expect(200);
+      await http().delete(`/me/lists/${id}`).set(as(lee)).expect(204);
+      await http().delete(`/me/lists/${id}`).set(as(lee)).expect(204);
+      await http().get(`/me/lists/${id}`).set(as(lee)).expect(404);
+    });
+
+    it('seguir autores: idempotente, nunca a uno mismo', async () => {
+      const anon = await http().get('/profiles/escribe.hilo/follow').expect(200);
+      expect(anon.body).toEqual({ followers: 0, following: 0, isFollowing: null });
+      await http().put('/profiles/escribe.hilo/follow').expect(401);
+      await http().put('/profiles/escribe.hilo/follow').set(as(lee)).expect(200);
+      const twice = await http().put('/profiles/escribe.hilo/follow').set(as(lee)).expect(200);
+      expect(twice.body).toEqual({ followers: 1, following: 0, isFollowing: true });
+      expect((await http().get('/profiles/lee.hilo/follow').expect(200)).body.following).toBe(1);
+      await http().put('/profiles/escribe.hilo/follow').set(as(escribe)).expect(400);
+      await http().put('/profiles/no-existe-nadie/follow').set(as(lee)).expect(404);
+
+      await http().put('/profiles/escribe.hilo/follow').set(as(menor)).expect(200);
+      await http().delete('/profiles/escribe.hilo/follow').set(as(menor)).expect(200);
+      const back = await http().delete('/profiles/escribe.hilo/follow').set(as(menor)).expect(200);
+      expect(back.body).toEqual({ followers: 1, following: 0, isFollowing: false });
+    });
+
+    it('novedades: capítulos de quien sigues, comentarios y seguidores, según los interruptores', async () => {
+      await http().get('/me/notifications').expect(401);
+      await http().post('/stories/hilo-de-prueba/chapters').set(as(escribe)).send({ title: 'Dos', publish: true, content: [{ type: 'p', text: 'Sigue.' }] }).expect(201);
+      await http().post(comments).set(as(lee)).send({ body: 'Quiero más' }).expect(201);
+
+      const feed = (await http().get('/me/notifications').set(as(lee)).expect(200)).body;
+      expect(feed.prefs).toEqual({ chapters: true, replies: true, followers: false });
+      const chapters = feed.items.filter((n: { kind: string }) => n.kind === 'capitulo');
+      expect(chapters).toContainEqual(expect.objectContaining({ story: { slug: 'hilo-de-prueba', title: 'Hilo de prueba' }, chapter: { n: 2, title: 'Dos' }, unread: true }));
+      // Las historias +18 no le llegan a quien no las ve.
+      expect(chapters.some((n: { story: { slug: string } }) => n.story.slug === 'hilo-adulto')).toBe(false);
+      // La autora le respondió (aunque después borró su comentario, la respuesta sigue).
+      expect(feed.items).toContainEqual(expect.objectContaining({ kind: 'respuesta', actor: expect.objectContaining({ handle: 'escribe.hilo' }) }));
+
+      const author = (await http().get('/me/notifications').set(as(escribe)).expect(200)).body;
+      expect(author.items).toContainEqual(expect.objectContaining({ kind: 'comentario', comment: expect.objectContaining({ excerpt: 'Quiero más' }) }));
+      // Los comentarios borrados no avisan, y los seguidores vienen apagados por defecto.
+      expect(author.items.filter((n: { kind: string }) => n.kind === 'comentario')).toHaveLength(1);
+      expect(author.items.some((n: { kind: string }) => n.kind === 'seguidor')).toBe(false);
+      await http().put('/me/notification-prefs').set(as(escribe)).send({ chapters: true, replies: true, followers: true, extra: 1 }).expect(400);
+      await http().put('/me/notification-prefs').set(as(escribe)).send({ chapters: true, replies: false, followers: true }).expect(200);
+      const now = (await http().get('/me/notifications').set(as(escribe)).expect(200)).body;
+      expect(now.items.map((n: { kind: string }) => n.kind)).toEqual(['seguidor']);
+      expect(now.items[0].actor.handle).toBe('lee.hilo');
+      expect((await http().get('/me/notification-prefs').set(as(escribe)).expect(200)).body).toEqual({ chapters: true, replies: false, followers: true });
+
+      expect((await http().get('/me/notifications/unread').set(as(lee)).expect(200)).body.unread).toBeGreaterThan(0);
+      await http().post('/me/notifications/read').set(as(lee)).expect(201);
+      expect((await http().get('/me/notifications/unread').set(as(lee)).expect(200)).body).toEqual({ unread: 0 });
+    });
+
+    it('al eliminar una cuenta, sus comentarios se quedan como de "Usuario eliminado", con sus respuestas', async () => {
+      const id = 'd0d0d0d0-d0d0-4d0d-8d0d-d0d0d0d0d0d0';
+      const sale = await token(id, 'se.va@example.com', { meta: { handle: 'se.va', birthdate: '1993-03-03' } });
+      await http().get('/me').set(as(sale)).expect(200);
+      const root = await http().post(comments).set(as(sale)).send({ body: 'Me voy, pero qué buen capítulo' }).expect(201);
+      const reply = await http().post(comments).set(as(lee)).send({ body: '¡Coincido!', parentId: root.body.id }).expect(201);
+
+      await http().delete('/me').set(as(sale)).expect(204);
+
+      const list = (await http().get(comments).expect(200)).body;
+      const kept = list.comments.find((c: { id: string }) => c.id === root.body.id);
+      expect(kept).toMatchObject({ body: 'Me voy, pero qué buen capítulo', deleted: false, accountDeleted: true, author: null, mine: false });
+      expect(kept.replies).toEqual([expect.objectContaining({ id: reply.body.id, accountDeleted: false, author: expect.objectContaining({ handle: 'lee.hilo' }) })]);
+      // En la base no queda nada que lleve a la cuenta borrada.
+      const [row] = await db.select().from(schema.comments).where(eq(schema.comments.id, root.body.id));
+      expect(row.authorId).toBeNull();
+      // Nadie puede editarlo ni borrarlo, ni siquiera quien se llevó su cuenta.
+      await http().patch(`/comments/${root.body.id}`).set(as(lee)).send({ body: 'Mío' }).expect(404);
+      await http().delete(`/comments/${root.body.id}`).set(as(lee)).expect(404);
+    });
+
+    it('al eliminar la cuenta se puede elegir borrar también los comentarios', async () => {
+      const id = 'e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1';
+      const sale = await token(id, 'borra.todo@example.com', { meta: { handle: 'borra.todo', birthdate: '1992-04-04' } });
+      await http().get('/me').set(as(sale)).expect(200);
+      const root = await http().post(comments).set(as(sale)).send({ body: 'No quiero que esto se quede' }).expect(201);
+      const reply = await http().post(comments).set(as(lee)).send({ body: 'Te leo', parentId: root.body.id }).expect(201);
+
+      for (const bad of [{ comentarios: 'quizas' }, { comentarios: 'borrar', extra: 1 }]) {
+        const res = await http().delete('/me').set(as(sale)).send(bad).expect(400);
+        expect(res.body.errors[0].campo).toBeDefined();
+      }
+      expect(deletedAccounts).not.toContain(id);
+
+      await http().delete('/me').set(as(sale)).send({ comentarios: 'borrar' }).expect(204);
+      const kept = (await http().get(comments).expect(200)).body.comments.find((c: { id: string }) => c.id === root.body.id);
+      expect(kept).toMatchObject({ deleted: true, accountDeleted: false, body: '', author: null });
+      // Las respuestas de los demás se quedan.
+      expect(kept.replies).toEqual([expect.objectContaining({ id: reply.body.id, body: 'Te leo' })]);
+      const [row] = await db.select().from(schema.comments).where(eq(schema.comments.id, root.body.id));
+      expect(row).toMatchObject({ body: '', authorId: null });
+    });
+  });
 });

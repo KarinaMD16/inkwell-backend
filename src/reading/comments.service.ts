@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { and, asc, count, desc, eq, inArray, isNull, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type Db } from '../db/db.module.js';
-import { COMMENT_MAX, comments, profiles, type Block } from '../db/schema.js';
+import { chapters, COMMENT_MAX, comments, profiles, stories, type Block } from '../db/schema.js';
 import { BLOCK_ID } from '../stories/block-ids.js';
 import { StoriesService } from '../stories/stories.service.js';
 import type { Viewer } from '../visibility/visibility.js';
@@ -30,8 +30,10 @@ const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 
 interface CommentRow {
   id: string; parentId: string | null; blockId: string | null; body: string;
-  createdAt: Date; editedAt: Date | null; deletedAt: Date | null; authorId: string;
-  author: { handle: string; name: string; avatarUrl: string | null };
+  createdAt: Date; editedAt: Date | null; deletedAt: Date | null;
+  /** null: quien lo escribió eliminó su cuenta. */
+  authorId: string | null;
+  author: { handle: string; name: string; avatarUrl: string | null } | null;
 }
 
 /**
@@ -70,10 +72,9 @@ export class CommentsService {
     return {
       total,
       more,
-      comments: shown
-        .map((root) => ({ ...view(root), replies: replies.filter((r) => r.parentId === root.id).map(view) }))
-        // Un comentario borrado sin respuestas ya no dice nada: no se muestra.
-        .filter((c) => !c.deleted || c.replies.length > 0),
+      // Un comentario borrado sigue en su lugar ("Este comentario fue eliminado"), como en un foro:
+      // así la conversación no pierde el hilo ni el orden.
+      comments: shown.map((root) => ({ ...view(root), replies: replies.filter((r) => r.parentId === root.id).map(view) })),
     };
   }
 
@@ -115,24 +116,27 @@ export class CommentsService {
   }
 
   async update(viewer: Viewer, id: string, text: string) {
-    await this.own(viewer.id, id);
+    const { storyAuthor } = await this.own(viewer.id, id);
     await this.db.update(comments).set({ body: text, editedAt: new Date() }).where(eq(comments.id, id));
     const [row] = await this.rows().where(eq(comments.id, id));
-    return this.view(row, viewer, null);
+    // Con la autora de la historia, para que la etiqueta "Autor/a" no se pierda al editar.
+    return this.view(row, viewer, storyAuthor);
   }
 
   /**
-   * Borrar lo propio. Si tiene respuestas, se vacía y queda como "comentario borrado" para no
-   * romper la conversación; si no, se borra del todo. Borrar dos veces no es un error (idempotente).
+   * Borrar lo propio. El comentario no desaparece: se vacía (el texto se borra de la base) y queda
+   * como "Este comentario fue eliminado", tenga o no respuestas, para que el hilo siga teniendo
+   * sentido. Es una sola escritura, así que una respuesta que llega al mismo tiempo nunca se pierde.
+   * Borrar dos veces no es un error (idempotente). El comentario ajeno responde 404, como si no existiera.
    */
   async remove(viewerId: string, id: string) {
     if (!isUuid(id)) return;
-    const [found] = await this.db.select({ id: comments.id, authorId: comments.authorId }).from(comments).where(eq(comments.id, id));
-    if (!found) return;
-    if (found.authorId !== viewerId) throw new NotFoundException(NOT_FOUND);
-    const [{ c }] = await this.db.select({ c: count() }).from(comments).where(eq(comments.parentId, id));
-    if (c > 0) await this.db.update(comments).set({ body: '', deletedAt: new Date() }).where(eq(comments.id, id));
-    else await this.db.delete(comments).where(eq(comments.id, id));
+    const erased = await this.db.update(comments).set({ body: '', deletedAt: new Date() })
+      .where(and(eq(comments.id, id), eq(comments.authorId, viewerId), isNull(comments.deletedAt)))
+      .returning({ id: comments.id });
+    if (erased.length) return;
+    const [found] = await this.db.select({ authorId: comments.authorId }).from(comments).where(eq(comments.id, id));
+    if (found && found.authorId !== viewerId) throw new NotFoundException(NOT_FOUND);
   }
 
   /**
@@ -152,26 +156,38 @@ export class CommentsService {
         createdAt: comments.createdAt, editedAt: comments.editedAt, deletedAt: comments.deletedAt, authorId: comments.authorId,
         author: { handle: profiles.handle, name: profiles.name, avatarUrl: profiles.avatarUrl },
       })
-      .from(comments).innerJoin(profiles, eq(profiles.id, comments.authorId));
+      // leftJoin: los comentarios de cuentas eliminadas siguen saliendo, sin autor.
+      .from(comments).leftJoin(profiles, eq(profiles.id, comments.authorId));
   }
 
-  /** Lo que ve quien lee: sin ids internos de cuentas; de un comentario borrado, ni el texto ni la autora. */
+  /**
+   * Lo que ve quien lee: sin ids internos de cuentas; de un comentario borrado, ni el texto ni la autora.
+   * De una cuenta eliminada (`accountDeleted`) se ve el texto, pero sin autora: "Usuario eliminado".
+   */
   private view(c: CommentRow, viewer: Viewer | null, storyAuthor: string | null) {
     const deleted = Boolean(c.deletedAt);
+    const author = deleted || !c.authorId || !c.author ? null : c.author;
     return {
       id: c.id, block: c.blockId, createdAt: c.createdAt, edited: Boolean(c.editedAt), deleted,
+      accountDeleted: !deleted && !author,
       body: deleted ? '' : c.body,
-      author: deleted ? null : { ...c.author, isStoryAuthor: c.authorId === storyAuthor },
-      mine: !deleted && viewer?.id === c.authorId,
+      author: author && { ...author, isStoryAuthor: c.authorId === storyAuthor },
+      mine: Boolean(author && viewer && viewer.id === c.authorId),
     };
   }
 
-  /** El comentario existe, está vivo y es tuyo; si no, 404 (no se confirma que exista). */
+  /**
+   * El comentario existe, está vivo y es tuyo; si no, 404 (no se confirma que exista).
+   * Devuelve también quién escribió la historia, para la etiqueta "Autor/a".
+   */
   private async own(viewerId: string, id: string) {
     if (!isUuid(id)) throw new NotFoundException(NOT_FOUND);
-    const [found] = await this.db.select({ id: comments.id }).from(comments)
+    const [found] = await this.db.select({ storyAuthor: stories.authorId }).from(comments)
+      .innerJoin(chapters, eq(chapters.id, comments.chapterId))
+      .innerJoin(stories, eq(stories.id, chapters.storyId))
       .where(and(eq(comments.id, id), eq(comments.authorId, viewerId), isNull(comments.deletedAt)));
     if (!found) throw new NotFoundException(NOT_FOUND);
+    return found;
   }
 }
 

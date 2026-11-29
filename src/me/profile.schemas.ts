@@ -78,3 +78,17 @@ export const updateProfileSchema = z
   .strict();
 
 export type ProfilePatch = z.infer<typeof updateProfileSchema>;
+
+/**
+ * Qué pasa con tus comentarios en historias de otras personas al eliminar tu cuenta (regla 20).
+ * - conservar (por defecto): se quedan sin relación a tu cuenta, firmados como "Usuario eliminado".
+ * - borrar: se borra su texto y queda "Este comentario fue eliminado".
+ * Sin cuerpo, vale "conservar"; un valor desconocido o un campo de más se rechazan (regla 7).
+ */
+export const deleteAccountSchema = z.preprocess(
+  (v) => v ?? {},
+  z.strictObject({
+    comentarios: z.enum(['conservar', 'borrar'], { message: 'Elige si tus comentarios se quedan o se borran' }).default('conservar'),
+  }),
+);
+export type DeleteAccount = z.infer<typeof deleteAccountSchema>;

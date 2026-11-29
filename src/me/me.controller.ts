@@ -7,7 +7,7 @@ import type { ImageKind } from '../storage/images.js';
 import { need, upload, type UploadedImage } from '../storage/upload.js';
 import { AccountsService } from './accounts.service.js';
 import { MeService } from './me.service.js';
-import { updateProfileSchema, type ProfilePatch } from './profile.schemas.js';
+import { deleteAccountSchema, updateProfileSchema, type DeleteAccount, type ProfilePatch } from './profile.schemas.js';
 
 /** Cambios de cuenta y subidas: pocos por minuto bastan para una persona y frenan a un bot. */
 const SENSITIVE = { default: { limit: 20, ttl: 60_000 } };
@@ -55,12 +55,15 @@ export class MeController {
     return this.image(user, 'banner', file);
   }
 
-  /** Elimina tu cuenta y todo lo tuyo. Pide haberte identificado hace menos de 10 minutos. */
+  /**
+   * Elimina tu cuenta y todo lo tuyo. Pide haberte identificado hace menos de 10 minutos.
+   * `{ comentarios: "conservar" | "borrar" }` decide qué pasa con tus comentarios en historias ajenas.
+   */
   @Delete()
   @HttpCode(204)
   @Throttle({ default: { limit: 5, ttl: 60 * 60_000 } })
-  async remove(@CurrentUser() user: AuthUser) {
-    await this.me.deleteAccount(user);
+  async remove(@CurrentUser() user: AuthUser, @Body(new ZodPipe(deleteAccountSchema)) body: DeleteAccount) {
+    await this.me.deleteAccount(user, { eraseComments: body.comentarios === 'borrar' });
   }
 
   @Delete('avatar')

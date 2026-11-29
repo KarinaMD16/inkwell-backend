@@ -296,13 +296,17 @@ export const COMMENT_MAX = 2000;
 /**
  * Comentarios de un capítulo. Con `blockId` es un comentario de párrafo (el id estable del bloque,
  * ver stories/block-ids.ts); sin él, del capítulo entero. Las respuestas cuelgan de un comentario
- * principal (`parentId`), en un solo nivel. Un comentario que tiene respuestas no se borra de la base:
- * se vacía y se marca (`deletedAt`) para que la conversación siga teniendo sentido.
+ * principal (`parentId`), en un solo nivel. Borrar un comentario no quita la fila: se vacía y se marca
+ * (`deletedAt`), y se muestra como "Este comentario fue eliminado" para que la conversación no pierda el hilo.
  */
 export const comments = pgTable('comments', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   chapterId: uuid('chapter_id').notNull().references(() => chapters.id, { onDelete: 'cascade' }),
-  authorId: uuid('author_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+  /**
+   * Quién lo escribió. null: esa persona eliminó su cuenta. El comentario se queda (con su texto y sus
+   * respuestas) y se muestra como de "Usuario eliminado", sin nada que lleve a la cuenta borrada.
+   */
+  authorId: uuid('author_id').references(() => profiles.id, { onDelete: 'set null' }),
   parentId: uuid('parent_id').references((): AnyPgColumn => comments.id, { onDelete: 'cascade' }),
   blockId: text('block_id'),
   body: text('body').notNull(),
