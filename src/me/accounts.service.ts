@@ -24,9 +24,13 @@ export class AccountsService {
   /**
    * Borra la cuenta para siempre (regla 20): la de Supabase Auth (con sus sesiones y su acceso con
    * Google), el perfil, las historias con sus capítulos, la repisa, los votos y las imágenes.
+   * Sus comentarios en historias ajenas, según `eraseComments`:
+   * - false (por defecto): se quedan sin autor ("Usuario eliminado") para que las conversaciones no
+   *   pierdan el hilo; la base pone `author_id` en null al borrar el perfil.
+   * - true: además se vacían ("Este comentario fue eliminado"), en la misma transacción.
    * Lo usan la propia persona (DELETE /me) y administración (DELETE /admin/users/:id).
    */
-  async delete(id: string): Promise<void> {
+  async delete(id: string, { eraseComments = false }: { eraseComments?: boolean } = {}): Promise<void> {
     const [profile] = await this.db.select().from(profiles).where(eq(profiles.id, id));
     const covers = (await this.db.select({ cover: stories.coverUrl, spine: stories.spineUrl }).from(stories).where(eq(stories.authorId, id)))
       .flatMap((r) => [r.cover, r.spine]);
@@ -36,6 +40,10 @@ export class AccountsService {
     if (profile) {
       await this.db.transaction(async (tx) => {
         const used = await tagIdsOfAuthor(tx, id);
+        if (eraseComments) {
+          await tx.update(comments).set({ body: '', deletedAt: new Date() })
+            .where(and(eq(comments.authorId, id), isNull(comments.deletedAt)));
+        }
         await tx.delete(profiles).where(eq(profiles.id, id)); // en cascada: historias, capítulos, votos, repisa
         await recount(tx, used);
       });

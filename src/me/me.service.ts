@@ -110,11 +110,11 @@ export class MeService {
    * identificado hace poco (contraseña o Google): una sesión olvidada abierta no alcanza para
    * borrar la cuenta de alguien.
    */
-  async deleteAccount(user: AuthUser): Promise<void> {
+  async deleteAccount(user: AuthUser, opts: { eraseComments: boolean }): Promise<void> {
     if (Date.now() / 1000 - user.authTime > RECENT_AUTH_SECONDS) {
       throw new ForbiddenException({ message: 'Por seguridad, confirma que eres tú antes de eliminar tu cuenta.', code: 'reauth' });
     }
-    await this.accounts.delete(user.id);
+    await this.accounts.delete(user.id, opts);
     this.log.log(`Cuenta eliminada: ${user.id}`);
   }
 
