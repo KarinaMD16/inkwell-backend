@@ -18,9 +18,21 @@ export type Align = 'left' | 'center' | 'right' | 'justify';
  * El párrafo guarda su texto plano en `text` (sobre eso se cuenta y se busca) y el formato aparte,
  * en `marks` y `align`. Un párrafo sin formato es solo { type, text }.
  */
+/** Temas visuales de la plantilla de chat. El primero es el de siempre. */
+export const CHAT_THEMES = ['tinta', 'medianoche', 'brillo', 'poster', 'contorno'] as const;
+export type ChatTheme = (typeof CHAT_THEMES)[number];
+/** Tema y estilo de chat que eligió la autora para su historia: los chats nuevos salen así. */
+export type ChatStyle = { theme: ChatTheme; group: boolean };
+
 export type Block = (
   | { type: 'p'; text: string; align?: Align; marks?: Mark[] }
-  | { type: 'chat'; title: string; messages: { who: string; text: string; me?: boolean }[] }
+  | {
+    type: 'chat'; title: string; messages: { who: string; text: string; me?: boolean }[];
+    /** Cómo se ve (ver CHAT_THEMES). Sin tema: "tinta". */
+    theme?: ChatTheme;
+    /** Grupal: cada mensaje recibido lleva el nombre de quien lo manda. Sin dato: grupal. */
+    group?: boolean;
+  }
   | { type: 'post'; author: string; text: string }
   | { type: 'ficha'; name: string; tags: string[]; text: string }
   | { type: 'interludio'; text: string }
@@ -108,6 +120,8 @@ export const stories = pgTable('stories', {
   spine: jsonb('spine').$type<SpineStyle>().notNull().default(DEFAULT_SPINE),
   /** Imagen propia del lomo (webp, angosta y alta). Solo se usa con spine.source = 'imagen'. */
   spineUrl: text('spine_url'),
+  /** Tema y estilo de los chats de esta historia (se elige al insertar el primero). null: todavía no. */
+  chatStyle: jsonb('chat_style').$type<ChatStyle>(),
   /** Original, Fanfic, Poesía o No ficción. Solo un fanfic lleva fandom. */
   kind: text('kind').notNull().default('Original'),
   /** Género principal: el que se ve en la tarjeta. */

@@ -29,6 +29,8 @@ import { MeController } from './me/me.controller.js';
 import { MeService } from './me/me.service.js';
 import { ProfilesController } from './me/profiles.controller.js';
 import { MyStoriesController } from './stories/my-stories.controller.js';
+import { ImportController } from './stories/import/import.controller.js';
+import { ImportService } from './stories/import/import.service.js';
 import { StoriesController } from './stories/stories.controller.js';
 import { ChapterVersionsService } from './stories/chapter-versions.service.js';
 import { StoriesService } from './stories/stories.service.js';
@@ -49,7 +51,7 @@ import { S3Storage, STORAGE } from './storage/storage.js';
       }),
     }),
   ],
-  controllers: [HealthController, MeController, BlockedTagsController, ProfilesController, DiscoveryController, StoriesController, MyStoriesController, TagsController, LibraryController, ReadingPrefsController, ListsController, PublicListsController, FollowsController, ChapterCommentsController, CommentsController, NotificationsController, AdminController],
+  controllers: [HealthController, MeController, BlockedTagsController, ProfilesController, DiscoveryController, StoriesController, MyStoriesController, ImportController, TagsController, LibraryController, ReadingPrefsController, ListsController, PublicListsController, FollowsController, ChapterCommentsController, CommentsController, NotificationsController, AdminController],
   providers: [
     MeService,
     ReadingPrefsService,
@@ -58,6 +60,7 @@ import { S3Storage, STORAGE } from './storage/storage.js';
     CommentsService,
     NotificationsService,
     StoriesService,
+    ImportService,
     ChapterVersionsService,
     DiscoveryService,
     AccountsService,

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, asc, count, desc, eq, gt, max, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, lt, max, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { slugify } from '../common/slug.js';
 import { DB, type Db } from '../db/db.module.js';
@@ -7,7 +7,7 @@ import { chapters, profiles, stories, votes, type Block } from '../db/schema.js'
 import { processImage } from '../storage/images.js';
 import { STORAGE, type FileStorage } from '../storage/storage.js';
 import type {
-  ChapterOrder, CreateChapter, CreateStory, PublishChapter, UpdateChapter, UpdateStory,
+  ChapterOrder, CreateChapter, CreateStory, ImportChapters, PublishChapter, UpdateChapter, UpdateStory,
 } from './stories.schemas.js';
 import { isLive, visibleTo, type Viewer } from '../visibility/visibility.js';
 import { keepVersion, reasonToKeep } from './chapter-versions.js';
@@ -177,7 +177,7 @@ export class StoriesService {
   }
 
   /** Fila interna, ya comprobado que es de quien pregunta. */
-  private async owned(userId: string, slug: string): Promise<StoryRow> {
+  async owned(userId: string, slug: string): Promise<StoryRow> {
     const story = await this.row(slug);
     if (story.authorId !== userId) throw new ForbiddenException('Solo quien escribe la historia puede gestionarla');
     return story;
@@ -194,7 +194,7 @@ export class StoriesService {
       .orderBy(asc(chapters.n));
     return {
       ...view, published: story.published, totalChapters: list.length, updatedAt: story.updatedAt,
-      removedAt: story.removedAt, removedReason: story.removedReason,
+      removedAt: story.removedAt, removedReason: story.removedReason, chatStyle: story.chatStyle,
       chapterList: list.map((c) => ({ ...c, state: stateOf(c.publishedAt) })),
     };
   }
@@ -225,7 +225,7 @@ export class StoriesService {
       await tx.update(stories).set({
         title: next.title, tagline: next.tagline, synopsis: next.synopsis, kind: next.kind, genre: next.genre, rating: next.rating,
         status: next.status, license: next.license, format: next.format, color: next.color, ink: next.ink, art: next.art, spine: next.spine,
-        published: next.published, updatedAt: new Date(),
+        published: next.published, chatStyle: next.chatStyle, updatedAt: new Date(),
       }).where(eq(stories.id, story.id));
       // También recuenta los usos: cubre el cambio de etiquetas y el de visibilidad.
       await saveTags(tx, story.id, next);
@@ -344,6 +344,38 @@ export class StoriesService {
       if (input.publish) await this.reveal(tx, story);
       else await tx.update(stories).set({ updatedAt: new Date() }).where(eq(stories.id, story.id));
       return this.chapterView(created);
+    });
+  }
+
+  /**
+   * Guarda como borradores, al final del índice, capítulos que vienen del importador. Llegan por tandas
+   * (la web los manda de a pocos para mostrar el avance y no pasar el límite de 2 MB por petición).
+   * `from` es el número que debe tocarle al primero: así, si una tanda se reintenta (se cortó la
+   * conexión después de guardar), no se duplica nada (regla de idempotencia):
+   * - si el índice termina justo antes de `from`, se crean;
+   * - si esos números ya existen con los mismos títulos, era un reintento y se devuelven tal cual;
+   * - si no, el índice cambió mientras tanto (otra pestaña) y se responde 409 sin tocar nada.
+   * Toda la tanda va en una transacción: se guarda completa o no se guarda.
+   */
+  async importChapters(userId: string, slug: string, input: ImportChapters) {
+    const story = await this.owned(userId, slug);
+    const { from, chapters: list } = input;
+    return this.db.transaction(async (tx) => {
+      // Bloquea la historia para que dos tandas a la vez no calculen el mismo número.
+      await tx.select({ id: stories.id }).from(stories).where(eq(stories.id, story.id)).for('update');
+      const [{ last }] = await tx.select({ last: sql<number>`coalesce(max(${chapters.n}), 0)`.mapWith(Number) }).from(chapters).where(eq(chapters.storyId, story.id));
+      if (last === from - 1) {
+        const created = await tx.insert(chapters).values(list.map((c, i) => ({
+          storyId: story.id, n: from + i, title: c.title, content: c.content, words: countWords(c.content), publishedAt: null,
+        }))).returning();
+        await tx.update(stories).set({ updatedAt: new Date() }).where(eq(stories.id, story.id));
+        return created.map((c) => this.chapterView(c));
+      }
+      const existing = await tx.select().from(chapters)
+        .where(and(eq(chapters.storyId, story.id), gte(chapters.n, from), lt(chapters.n, from + list.length)))
+        .orderBy(asc(chapters.n));
+      if (existing.length === list.length && existing.every((c, i) => c.title === list[i].title)) return existing.map((c) => this.chapterView(c));
+      throw new ConflictException('El índice de la historia cambió mientras importabas (quizá desde otra pestaña). Recarga la página: lo que ya se guardó está ahí, y puedes importar lo que falta.');
     });
   }
 
