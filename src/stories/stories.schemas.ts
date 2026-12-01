@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHAT_THEMES } from '../db/schema.js';
 import { BLOCK_ID, withIds } from './block-ids.js';
 
 // Catálogos. El frontend usa las mismas listas (src/lib/data.ts): si cambias una, cambia la otra.
@@ -48,6 +49,7 @@ const story = {
     ornament: z.enum(['ninguno', 'bandas', 'filete', 'marco']),
   }),
   published: z.boolean(),
+  chatStyle: z.strictObject({ theme: z.enum(CHAT_THEMES), group: z.boolean() }).nullable(),
 };
 
 export const createStorySchema = z.object({
@@ -71,6 +73,7 @@ export const createStorySchema = z.object({
   art: story.art.default('sun'),
   spine: story.spine.default({ source: 'color', texture: 'lisa', ornament: 'ninguno' }),
   published: story.published.default(false),
+  chatStyle: story.chatStyle.optional(),
 });
 export type CreateStory = z.infer<typeof createStorySchema>;
 
@@ -100,7 +103,10 @@ const block = z.discriminatedUnion('type', [
     align: z.enum(['left', 'center', 'right', 'justify']).optional(),
     marks: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0), z.enum(['b', 'i', 'u'])])).max(5000).optional(),
   }),
-  z.object({ id, type: z.literal('chat'), title: clean(120), messages: z.array(z.object({ who: clean(40), text: clean(4000), me: z.boolean().optional() })).max(2000) }),
+  z.object({
+    id, type: z.literal('chat'), title: clean(120), messages: z.array(z.object({ who: clean(40), text: clean(4000), me: z.boolean().optional() })).max(2000),
+    theme: z.enum(CHAT_THEMES).optional(), group: z.boolean().optional(),
+  }),
   z.object({ id, type: z.literal('post'), author: clean(40), text: clean(4000) }),
   z.object({ id, type: z.literal('ficha'), name: clean(80), tags: z.array(clean(40)).max(12).default([]), text: clean(10_000) }),
   z.object({ id, type: z.literal('interludio'), text }),
@@ -123,6 +129,21 @@ export const createChapterSchema = z.object({
   publish: z.boolean().default(false),
 });
 export type CreateChapter = z.infer<typeof createChapterSchema>;
+
+/**
+ * Una tanda de capítulos del importador (ver StoriesService.importChapters). Siempre como borradores:
+ * quien escribe los revisa y publica después. `from` es el número que debe tocarle al primero.
+ */
+export const importChaptersSchema = z.strictObject({
+  from: z.number().int().min(1),
+  chapters: z.array(z.strictObject({ title: chapter.title, content: chapter.content })).min(1).max(50),
+});
+export type ImportChapters = z.infer<typeof importChaptersSchema>;
+
+/** Qué se importa: un solo capítulo o el manuscrito entero (que se corta en capítulos). */
+export const importModeSchema = z.enum(['chapter', 'manuscript']).default('manuscript');
+export const importGoogleSchema = z.strictObject({ url: z.string().trim().url().max(500), mode: importModeSchema });
+export type ImportGoogle = z.infer<typeof importGoogleSchema>;
 
 export const updateChapterSchema = z.strictObject({
   ...chapter,

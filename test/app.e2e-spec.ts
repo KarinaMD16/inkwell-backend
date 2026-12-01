@@ -18,6 +18,7 @@ import { S3Storage, STORAGE, type FileStorage } from '../src/storage/storage.js'
 import { ACCOUNT_ADMIN, type AccountAdmin } from '../src/auth/auth-admin.js';
 import { AUTH_DIRECTORY, type AuthDirectory } from '../src/auth/auth-directory.js';
 import sharp from 'sharp';
+import { strToU8, zipSync } from 'fflate';
 
 // Las pruebas usan un Postgres en memoria (PGlite) con las mismas migraciones,
 // y tokens firmados como los de un proyecto Supabase con secreto HS256.
@@ -433,6 +434,50 @@ describe('Inkwell API', () => {
       await http().delete(`/me/stories/el-coro/chapters/${ids[0]}`).set(auth()).expect(204);
       const after = (await http().get('/me/stories/el-coro').set(auth())).body.chapterList;
       expect(after.map((c: { n: number; title: string }) => `${c.n} ${c.title}`)).toEqual(['1 Tercero', '2 Segundo']);
+    });
+
+    it('importa un manuscrito: propone capítulos sin guardar y guarda por tandas sin duplicar', async () => {
+      const epub = Buffer.from(zipSync({
+        mimetype: strToU8('application/epub+zip'),
+        'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>'),
+        'content.opf': strToU8('<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>'),
+        'a.xhtml': strToU8('<html><body><h1>Capítulo 1</h1><p>Uno <b>dos</b>.</p><h1>Capítulo 2</h1><p>Tres.</p><script>x()</script></body></html>'),
+      }));
+      const url = '/me/stories/el-coro/import';
+      await http().post(`${url}/file`).set(other()).attach('file', epub, 'libro.epub').field('mode', 'manuscript').expect(403);
+      await http().post(`${url}/file`).set(auth()).attach('file', Buffer.from('hola'), 'falso.docx').field('mode', 'manuscript').expect(422);
+      const preview = await http().post(`${url}/file`).set(auth()).attach('file', epub, 'libro.epub').field('mode', 'manuscript').expect(201);
+      expect(preview.body).toMatchObject({ source: 'epub', words: 3, detected: true });
+      expect(preview.body.chapters.map((c: { title: string }) => c.title)).toEqual(['Capítulo 1', 'Capítulo 2']);
+      // Leer no guarda nada.
+      expect((await http().get('/me/stories/el-coro').set(auth())).body.totalChapters).toBe(2);
+
+      const batch = { from: 3, chapters: preview.body.chapters.map((c: { title: string; content: unknown }) => ({ title: c.title, content: c.content })) };
+      await http().post(`${url}/chapters`).set(other()).send(batch).expect(403);
+      const saved = await http().post(`${url}/chapters`).set(auth()).send(batch).expect(201);
+      expect(saved.body.map((c: { n: number; state: string }) => `${c.n} ${c.state}`)).toEqual(['3 borrador', '4 borrador']);
+      // Reintentar la misma tanda (se cortó la conexión) no duplica: devuelve lo mismo.
+      const again = await http().post(`${url}/chapters`).set(auth()).send(batch).expect(201);
+      expect(again.body.map((c: { id: string }) => c.id)).toEqual(saved.body.map((c: { id: string }) => c.id));
+      // Si el índice cambió mientras tanto, no se pisa nada.
+      await http().post(`${url}/chapters`).set(auth()).send({ from: 3, chapters: [{ title: 'Otro', content: [] }] }).expect(409);
+      const list = (await http().get('/me/stories/el-coro').set(auth())).body.chapterList;
+      expect(list.map((c: { title: string }) => c.title)).toEqual(['Tercero', 'Segundo', 'Capítulo 1', 'Capítulo 2']);
+      for (const c of saved.body) await http().delete(`/me/stories/el-coro/chapters/${c.id}`).set(auth()).expect(204);
+    });
+
+    it('guarda el tema y el estilo de los chats, por bloque y por historia', async () => {
+      const chat = { type: 'chat', title: 'Las del 4B', theme: 'brillo', group: true, messages: [{ who: 'Lau', text: 'hola' }, { who: '', text: 'qué tal', me: true }] };
+      const made = await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Chat', content: [chat] }).expect(201);
+      const full = await http().get(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(200);
+      expect(full.body.content[0]).toMatchObject(chat);
+      await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...chat, theme: 'neon-falso' }] }).expect(400);
+
+      expect((await http().get('/me/stories/el-coro').set(auth())).body.chatStyle).toBeNull();
+      await http().patch('/me/stories/el-coro').set(auth()).send({ chatStyle: { theme: 'nada', group: true } }).expect(400);
+      const saved = await http().patch('/me/stories/el-coro').set(auth()).send({ chatStyle: { theme: 'poster', group: false } }).expect(200);
+      expect(saved.body.chatStyle).toEqual({ theme: 'poster', group: false });
+      await http().delete(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(204);
     });
 
     it('busca sin tildes y por prefijo, e incluye y excluye etiquetas', async () => {

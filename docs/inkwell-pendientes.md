@@ -35,8 +35,12 @@
 ## Biblioteca y listas
 - Las listas de lectura no existen todavía en la API (se quitó la lista de ejemplo).
 
-## Importar .docx
-- La detección de capítulos es una maqueta; falta la detección real en la API (mammoth).
+## Importar capítulos
+- Las imágenes del archivo no se importan (solo texto y formato básico).
+- Google Docs solo funciona con documentos compartidos como «Cualquier persona con el enlace»; no hay inicio de sesión con Google para documentos privados.
+- Formatos sin soporte: .doc antiguo, .odt, .pdf, .txt.
+- La vista previa pinta el manuscrito entero de una vez: con manuscritos muy largos (más de ~300 000 palabras) puede tardar en abrir; si pasa, virtualizar la lista.
+- Al arrastrar un capítulo en el índice, la lista no se desplaza sola al llegar al borde de la pantalla.
 
 ## Moodboard musical
 - "Abrir en Lyric Island" está deshabilitado sin explicar por qué ni cuándo estará.

@@ -120,6 +120,13 @@
       "when": 1795906771651,
       "tag": "0016_autor_eliminado",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796145407746,
+      "tag": "0017_estilo_de_chat",
+      "breakpoints": true
     }
   ]
 }
