@@ -9,7 +9,7 @@ import { ENV, type Env } from '../config/env.js';
 import { DB, type Db } from '../db/db.module.js';
 import { profiles } from '../db/schema.js';
 import { processImage, type ImageKind } from '../storage/images.js';
-import { STORAGE, type FileStorage } from '../storage/storage.js';
+import { removeQuietly, STORAGE, type FileStorage } from '../storage/storage.js';
 import { AccountsService } from './accounts.service.js';
 import { ADULT_AGE } from '../visibility/visibility.js';
 import { ageFrom, birthdateSchema, handleSchema, type ProfilePatch } from './profile.schemas.js';
@@ -130,7 +130,7 @@ export class MeService {
       .set({ [COLUMN[kind]]: url, updatedAt: new Date() })
       .where(eq(profiles.id, user.id))
       .returning();
-    await this.forget(before[COLUMN[kind]]);
+    await removeQuietly(this.storage, this.log, before[COLUMN[kind]]);
     return updated;
   }
 
@@ -141,17 +141,7 @@ export class MeService {
       .set({ [COLUMN[kind]]: null, updatedAt: new Date() })
       .where(eq(profiles.id, user.id))
       .returning();
-    await this.forget(before[COLUMN[kind]]);
+    await removeQuietly(this.storage, this.log, before[COLUMN[kind]]);
     return updated;
-  }
-
-  /** Borrar la imagen vieja es limpieza: si falla, el perfil ya quedó bien y solo se avisa en el log. */
-  private async forget(url: string | null) {
-    if (!url) return;
-    try {
-      await this.storage.removeByUrl(url);
-    } catch (err) {
-      this.log.warn(`No se pudo borrar ${url}: ${(err as Error).message}`);
-    }
   }
 }

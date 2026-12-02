@@ -7,7 +7,7 @@ import { uploadDocument, type UploadedDocument } from '../../storage/upload.js';
 import {
   importChaptersSchema, importGoogleSchema, importModeSchema, type ImportChapters, type ImportGoogle,
 } from '../stories.schemas.js';
-import { StoriesService } from '../stories.service.js';
+import { ChaptersService } from '../chapters.service.js';
 import { MAX_IMPORT_BYTES } from './files.js';
 import { ImportService } from './import.service.js';
 
@@ -22,7 +22,7 @@ import { ImportService } from './import.service.js';
 export class ImportController {
   constructor(
     @Inject(ImportService) private readonly importer: ImportService,
-    @Inject(StoriesService) private readonly stories: StoriesService,
+    @Inject(ChaptersService) private readonly chapters: ChaptersService,
   ) {}
 
   /** multipart/form-data con `file` (.docx o .epub) y `mode` ("chapter" o "manuscript"). */
@@ -46,6 +46,6 @@ export class ImportController {
   @Post(':slug/import/chapters')
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   save(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body(new ZodPipe(importChaptersSchema)) body: ImportChapters) {
-    return this.stories.importChapters(user.id, slug, body);
+    return this.chapters.importChapters(user.id, slug, body);
   }
 }

@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { SignJWT } from 'jose';
@@ -38,6 +39,12 @@ class MemoryStorage implements FileStorage {
   }
   async removeByUrl(url: string) {
     this.files.delete(url.replace('https://archivos.prueba/', ''));
+  }
+  async removePrefix(prefix: string) {
+    for (const key of this.files.keys()) if (key.startsWith(prefix)) this.files.delete(key);
+  }
+  keyOf(url: string) {
+    return url.startsWith('https://archivos.prueba/') ? url.replace('https://archivos.prueba/', '') : null;
   }
 }
 const files = new MemoryStorage();
@@ -157,7 +164,7 @@ describe('Inkwell API', () => {
     await http().post('/stories/orbita-baja-2/chapters').set('Authorization', `Bearer ${ana}`).send({ title: 'Uno', publish: true }).expect(201);
     await http().post('/stories').set('Authorization', `Bearer ${ana}`).send({ title: 'Borrador secreto', genre: 'Drama' }).expect(201);
 
-    await http().post('/stories/orbita-baja/chapters').set('Authorization', `Bearer ${beto}`).send({ title: 'Intruso' }).expect(403);
+    await http().post('/stories/orbita-baja/chapters').set('Authorization', `Bearer ${beto}`).send({ title: 'Intruso' }).expect(404);
     const ch1 = await http().post('/stories/orbita-baja/chapters').set('Authorization', `Bearer ${ana}`)
       .send({ title: 'Despegue', publish: true, content: [{ type: 'p', text: 'Tres, dos, uno.' }] }).expect(201);
     expect(ch1.body.n).toBe(1);
@@ -241,6 +248,33 @@ describe('Inkwell API', () => {
       expect(slugs((await http().get('/stories')).body)).not.toContain('vacia');
     });
 
+    it('una historia ajena responde igual que una que no existe (no confirma que existe)', async () => {
+      const ajena = await http().get('/me/stories/vacia').set(other()).expect(404);
+      const nada = await http().get('/me/stories/no-existe-nunca').set(other()).expect(404);
+      expect(ajena.body.message).toBe(nada.body.message);
+    });
+
+    it('crear historia y capítulo con la misma clave no duplica, aunque lleguen a la vez', async () => {
+      const body = { title: 'Doble clic', genre: 'Humor', requestId: randomUUID() };
+      const twice = await Promise.all([1, 2].map(() => http().post('/stories').set(auth()).send(body).expect(201)));
+      expect(twice.map((r) => r.body.slug)).toEqual(['doble-clic', 'doble-clic']);
+      expect((await http().post('/stories').set(auth()).send(body).expect(201)).body.slug).toBe('doble-clic');
+      // Otra clave es otro intento, y la clave de cada persona es solo suya.
+      expect((await http().post('/stories').set(auth()).send({ ...body, requestId: randomUUID() }).expect(201)).body.slug).toBe('doble-clic-2');
+      expect((await http().post('/stories').set(other()).send(body).expect(201)).body.slug).toBe('doble-clic-3');
+      await http().post('/stories').set(auth()).send({ ...body, requestId: 'no-es-una-clave' }).expect(400);
+
+      const url = '/stories/doble-clic/chapters';
+      const key = randomUUID();
+      const thrice = await Promise.all([1, 2, 3].map(() => http().post(url).set(auth()).send({ requestId: key }).expect(201)));
+      expect(new Set(thrice.map((r) => r.body.id)).size).toBe(1);
+      expect((await http().post(url).set(auth()).send({ requestId: randomUUID() }).expect(201)).body.n).toBe(2);
+      // Sin clave, dos a la vez tampoco chocan: cada uno toma su número.
+      await Promise.all([1, 2].map(() => http().post(url).set(auth()).send({}).expect(201)));
+      const list = (await http().get('/me/stories/doble-clic').set(auth())).body.chapterList as { n: number }[];
+      expect(list.map((c) => c.n)).toEqual([1, 2, 3, 4]);
+    });
+
     it('crea con etiquetas por categoría y pide fandom a los fanfics', async () => {
       const bad = await http().post('/stories').set(auth()).send({ title: 'Sin fandom', genre: 'Romance', kind: 'Fanfic' }).expect(400);
       expect(bad.body.errors[0].campo).toBe('fandom');
@@ -256,11 +290,11 @@ describe('Inkwell API', () => {
         characters: ['Irene', 'Dani'], tags: ['Orquesta'], published: false, chapterList: [], license: 'Todos los derechos reservados',
       });
       await http().get('/me/stories/el-coro').expect(401);
-      await http().get('/me/stories/el-coro').set(other()).expect(403);
+      await http().get('/me/stories/el-coro').set(other()).expect(404);
     });
 
     it('edita los detalles, unifica la forma de escribir una etiqueta y rechaza campos ajenos', async () => {
-      await http().patch('/me/stories/el-coro').set(other()).send({ title: 'Robada' }).expect(403);
+      await http().patch('/me/stories/el-coro').set(other()).send({ title: 'Robada' }).expect(404);
       await http().patch('/me/stories/el-coro').set(auth()).send({ slug: 'otro' }).expect(400);
       await http().patch('/me/stories/el-coro').set(auth()).send({ kind: 'Fanfic', fandom: '' }).expect(400);
       // Otra historia de Beto escribe la misma etiqueta de otra forma: queda con el nombre que ya existía.
@@ -289,8 +323,8 @@ describe('Inkwell API', () => {
       expect(full.body.content).toHaveLength(2);
       expect(full.body.content[0]).toMatchObject({ align: 'center', marks: [[0, 3, 'b'], [4, 7, 'i']] });
       await http().patch(`/me/stories/el-coro/chapters/${draftId}`).set(auth()).send({ content: [{ type: 'p', text: 'x', marks: [[0, 1, 'tachado']] }] }).expect(400);
-      await http().get(`/me/stories/el-coro/chapters/${draftId}`).set(other()).expect(403);
-      await http().patch(`/me/stories/el-coro/chapters/${draftId}`).set(other()).send({ title: 'x' }).expect(403);
+      await http().get(`/me/stories/el-coro/chapters/${draftId}`).set(other()).expect(404);
+      await http().patch(`/me/stories/el-coro/chapters/${draftId}`).set(other()).send({ title: 'x' }).expect(404);
       await http().patch(`/me/stories/el-coro/chapters/${draftId}`).set(auth()).send({ publishedAt: '2020-01-01' }).expect(400);
       await http().get('/me/stories/el-coro/chapters/no-es-un-id').set(auth()).expect(400);
       await http().get('/stories/el-coro').expect(404);
@@ -389,8 +423,8 @@ describe('Inkwell API', () => {
       expect((await http().get(url).set(auth())).body.content[0].text).toBe(big);
 
       // Nadie más ve ni restaura el historial.
-      await http().get(`${url}/versions`).set(other()).expect(403);
-      await http().post(`${url}/versions/${list[0].id}/restore`).set(other()).expect(403);
+      await http().get(`${url}/versions`).set(other()).expect(404);
+      await http().post(`${url}/versions/${list[0].id}/restore`).set(other()).expect(404);
 
       // Tope: nunca más de 10 por capítulo.
       for (let i = 0; i < 12; i++) await http().post(`${url}/versions`).set(auth()).send({ title: `c${i}`, content: [{ type: 'p', text: `c${i}` }] }).expect(201);
@@ -427,10 +461,10 @@ describe('Inkwell API', () => {
       const before = (await http().get('/me/stories/el-coro').set(auth())).body.chapterList as { id: string; title: string }[];
       const ids = before.map((c) => c.id);
       await http().put('/me/stories/el-coro/chapters/order').set(auth()).send({ ids: ids.slice(1) }).expect(400);
-      await http().put('/me/stories/el-coro/chapters/order').set(other()).send({ ids }).expect(403);
+      await http().put('/me/stories/el-coro/chapters/order').set(other()).send({ ids }).expect(404);
       const moved = await http().put('/me/stories/el-coro/chapters/order').set(auth()).send({ ids: [ids[2], ids[0], ids[1]] }).expect(200);
       expect(moved.body.map((c: { n: number; title: string }) => `${c.n} ${c.title}`)).toEqual(['1 Tercero', '2 Ensayo', '3 Segundo']);
-      await http().delete(`/me/stories/el-coro/chapters/${ids[0]}`).set(other()).expect(403);
+      await http().delete(`/me/stories/el-coro/chapters/${ids[0]}`).set(other()).expect(404);
       await http().delete(`/me/stories/el-coro/chapters/${ids[0]}`).set(auth()).expect(204);
       const after = (await http().get('/me/stories/el-coro').set(auth())).body.chapterList;
       expect(after.map((c: { n: number; title: string }) => `${c.n} ${c.title}`)).toEqual(['1 Tercero', '2 Segundo']);
@@ -444,7 +478,7 @@ describe('Inkwell API', () => {
         'a.xhtml': strToU8('<html><body><h1>Capítulo 1</h1><p>Uno <b>dos</b>.</p><h1>Capítulo 2</h1><p>Tres.</p><script>x()</script></body></html>'),
       }));
       const url = '/me/stories/el-coro/import';
-      await http().post(`${url}/file`).set(other()).attach('file', epub, 'libro.epub').field('mode', 'manuscript').expect(403);
+      await http().post(`${url}/file`).set(other()).attach('file', epub, 'libro.epub').field('mode', 'manuscript').expect(404);
       await http().post(`${url}/file`).set(auth()).attach('file', Buffer.from('hola'), 'falso.docx').field('mode', 'manuscript').expect(422);
       const preview = await http().post(`${url}/file`).set(auth()).attach('file', epub, 'libro.epub').field('mode', 'manuscript').expect(201);
       expect(preview.body).toMatchObject({ source: 'epub', words: 3, detected: true });
@@ -453,7 +487,7 @@ describe('Inkwell API', () => {
       expect((await http().get('/me/stories/el-coro').set(auth())).body.totalChapters).toBe(2);
 
       const batch = { from: 3, chapters: preview.body.chapters.map((c: { title: string; content: unknown }) => ({ title: c.title, content: c.content })) };
-      await http().post(`${url}/chapters`).set(other()).send(batch).expect(403);
+      await http().post(`${url}/chapters`).set(other()).send(batch).expect(404);
       const saved = await http().post(`${url}/chapters`).set(auth()).send(batch).expect(201);
       expect(saved.body.map((c: { n: number; state: string }) => `${c.n} ${c.state}`)).toEqual(['3 borrador', '4 borrador']);
       // Reintentar la misma tanda (se cortó la conexión) no duplica: devuelve lo mismo.
@@ -480,6 +514,34 @@ describe('Inkwell API', () => {
       await http().delete(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(204);
     });
 
+    it('posts de red social: de texto y con imagen, que tiene que ser de la historia', async () => {
+      // Los posts de antes (solo usuario y texto) siguen valiendo.
+      const old = { type: 'post', author: 'lau', text: 'hola' };
+      const texto = { type: 'post', variant: 'texto', author: 'mina', name: 'Mina', date: 'hace 2 h', text: 'no puedo más', likes: 120, comments: [{ who: 'lau', text: 'jaja' }] };
+      const art = await sharp({ create: { width: 1600, height: 900, channels: 3, background: '#2EC4B6' } }).jpeg().toBuffer();
+      await http().post('/me/stories/el-coro/images').set(other()).attach('file', art, 'foto.jpg').expect(404);
+      await http().post('/me/stories/el-coro/images').set(auth()).attach('file', Buffer.from('no soy imagen'), 'foto.jpg').expect(400);
+      const up = await http().post('/me/stories/el-coro/images').set(auth()).attach('file', art, 'foto.jpg').expect(201);
+      expect(await sharp(files.files.get(up.body.url.replace('https://archivos.prueba/', ''))!).metadata()).toMatchObject({ format: 'webp', width: 1080, height: 1080 });
+      const imagen = { type: 'post', variant: 'imagen', author: 'lau', name: 'Lau', date: '14 de febrero', text: 'atardecer', image: up.body.url, alt: 'El sol sobre el mar', likedBy: ['mina', 'cris'], likes: 3, comments: [{ who: 'mina', text: 'qué foto' }] };
+      const made = await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Posts', content: [old, texto, imagen] }).expect(201);
+      expect(made.body.words).toBe(1 + 3 + 1 + 1 + 2);
+      const full = await http().get(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(200);
+      expect(full.body.content).toMatchObject([old, texto, imagen]);
+
+      // Una imagen de otro sitio o de otra historia no se acepta, ni al crear ni al guardar.
+      const chapterUrl = `/me/stories/el-coro/chapters/${made.body.id}`;
+      for (const image of ['https://otro.example/rastreo.png', 'https://archivos.prueba/posts/otra-historia/x.webp', 'https://archivos.prueba/covers/x.webp']) {
+        await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...imagen, image }] }).expect(400);
+        await http().patch(chapterUrl).set(auth()).send({ content: [{ ...imagen, image }] }).expect(400);
+      }
+      await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...texto, variant: 'video' }] }).expect(400);
+      await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...texto, likes: -1 }] }).expect(400);
+      await http().delete(chapterUrl).set(auth()).expect(204);
+      expect(files.files.size).toBe(1);
+      files.files.clear();
+    });
+
     it('busca sin tildes y por prefijo, e incluye y excluye etiquetas', async () => {
       expect(slugs((await http().get('/stories').query({ q: 'DIJO cor' })).body)).toEqual(['el-coro']);
       expect(slugs((await http().get('/stories').query({ q: 'slow' })).body)).toEqual(['el-coro']);
@@ -503,7 +565,7 @@ describe('Inkwell API', () => {
 
     it('sube y quita la portada de la historia', async () => {
       const art = await sharp({ create: { width: 1000, height: 1000, channels: 3, background: '#B9A5F0' } }).jpeg().toBuffer();
-      await http().put('/me/stories/el-coro/cover').set(other()).attach('file', art, 'tapa.jpg').expect(403);
+      await http().put('/me/stories/el-coro/cover').set(other()).attach('file', art, 'tapa.jpg').expect(404);
       const res = await http().put('/me/stories/el-coro/cover').set(auth()).attach('file', art, 'tapa.jpg').expect(200);
       const meta = await sharp(files.files.get(res.body.cover.replace('https://archivos.prueba/', ''))!).metadata();
       expect(meta).toMatchObject({ format: 'webp', width: 800, height: 1200 });
@@ -518,7 +580,7 @@ describe('Inkwell API', () => {
       await http().patch('/me/stories/el-coro').set(auth()).send({ spine: { source: 'color', texture: 'terciopelo', ornament: 'bandas' } }).expect(400);
 
       const art = await sharp({ create: { width: 300, height: 1200, channels: 3, background: '#4B3B8F' } }).png().toBuffer();
-      await http().put('/me/stories/el-coro/spine').set(other()).attach('file', art, 'lomo.png').expect(403);
+      await http().put('/me/stories/el-coro/spine').set(other()).attach('file', art, 'lomo.png').expect(404);
       const res = await http().put('/me/stories/el-coro/spine').set(auth()).attach('file', art, 'lomo.png').expect(200);
       expect(res.body.spine).toEqual({ source: 'imagen', texture: 'tela', ornament: 'bandas' });
       const meta = await sharp(files.files.get(res.body.spineImage.replace('https://archivos.prueba/', ''))!).metadata();
@@ -538,8 +600,13 @@ describe('Inkwell API', () => {
       await http().patch('/me/stories/el-coro').set(auth()).send({ published: true }).expect(200);
       await http().get('/stories/el-coro').expect(200);
 
-      await http().delete('/me/stories/el-coro').set(other()).expect(403);
+      await http().delete('/me/stories/el-coro').set(other()).expect(404);
+      // Al borrar la historia se van también las imágenes de sus posts.
+      const art = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#2EC4B6' } }).png().toBuffer();
+      await http().post('/me/stories/el-coro/images').set(auth()).attach('file', art, 'foto.png').expect(201);
+      expect([...files.files.keys()].some((k) => k.startsWith('posts/'))).toBe(true);
       await http().delete('/me/stories/el-coro').set(auth()).expect(204);
+      expect([...files.files.keys()].some((k) => k.startsWith('posts/'))).toBe(false);
       await http().get('/me/stories/el-coro').set(auth()).expect(404);
       expect((await http().get('/tags').query({ q: 'slow' })).body).toEqual([]);
       await http().delete('/me/stories/vacia').set(auth()).expect(204);

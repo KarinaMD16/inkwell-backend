@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CHAT_THEMES } from '../db/schema.js';
+import { CHAT_THEMES, POST_VARIANTS } from '../db/schema.js';
 import { BLOCK_ID, withIds } from './block-ids.js';
 
 // Catálogos. El frontend usa las mismas listas (src/lib/data.ts): si cambias una, cambia la otra.
@@ -74,6 +74,8 @@ export const createStorySchema = z.object({
   spine: story.spine.default({ source: 'color', texture: 'lisa', ornament: 'ninguno' }),
   published: story.published.default(false),
   chatStyle: story.chatStyle.optional(),
+  /** Una por intento de crear (la genera la web): si la misma petición llega dos veces, no se duplica. */
+  requestId: z.uuid().optional(),
 });
 export type CreateStory = z.infer<typeof createStorySchema>;
 
@@ -107,7 +109,18 @@ const block = z.discriminatedUnion('type', [
     id, type: z.literal('chat'), title: clean(120), messages: z.array(z.object({ who: clean(40), text: clean(4000), me: z.boolean().optional() })).max(2000),
     theme: z.enum(CHAT_THEMES).optional(), group: z.boolean().optional(),
   }),
-  z.object({ id, type: z.literal('post'), author: clean(40), text: clean(4000) }),
+  z.object({
+    id, type: z.literal('post'), author: clean(40), text: clean(4000),
+    variant: z.enum(POST_VARIANTS).optional(),
+    name: clean(60).optional(),
+    date: clean(40).optional(),
+    // Que sea nuestra y de esta historia se revisa al guardar (checkPostImages en post-images.ts).
+    image: z.string().url().max(500).optional(),
+    alt: clean(300).optional(),
+    likedBy: z.array(clean(40)).max(30).optional(),
+    likes: z.number().int().min(0).max(999_999_999).optional(),
+    comments: z.array(z.object({ who: clean(40), text: clean(2000) })).max(300).optional(),
+  }),
   z.object({ id, type: z.literal('ficha'), name: clean(80), tags: z.array(clean(40)).max(12).default([]), text: clean(10_000) }),
   z.object({ id, type: z.literal('interludio'), text }),
 ]);
@@ -127,11 +140,13 @@ export const createChapterSchema = z.object({
   content: chapter.content.default([]),
   /** true publica ahora; false lo deja como borrador. */
   publish: z.boolean().default(false),
+  /** Una por intento de crear (la genera la web): si la misma petición llega dos veces, no se duplica. */
+  requestId: z.uuid().optional(),
 });
 export type CreateChapter = z.infer<typeof createChapterSchema>;
 
 /**
- * Una tanda de capítulos del importador (ver StoriesService.importChapters). Siempre como borradores:
+ * Una tanda de capítulos del importador (ver ChaptersService.importChapters). Siempre como borradores:
  * quien escribe los revisa y publica después. `from` es el número que debe tocarle al primero.
  */
 export const importChaptersSchema = z.strictObject({

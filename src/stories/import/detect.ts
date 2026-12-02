@@ -1,5 +1,5 @@
 import type { Block } from '../../db/schema.js';
-import { countWords } from '../stories.service.js';
+import { countWords } from '../chapter-view.js';
 import { SCENE_MARK, type RawBlock } from './html-blocks.js';
 
 export type ImportMode = 'chapter' | 'manuscript';

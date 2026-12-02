@@ -33,7 +33,10 @@ import { ImportController } from './stories/import/import.controller.js';
 import { ImportService } from './stories/import/import.service.js';
 import { StoriesController } from './stories/stories.controller.js';
 import { ChapterVersionsService } from './stories/chapter-versions.service.js';
+import { ChaptersService } from './stories/chapters.service.js';
+import { MyStoriesService } from './stories/my-stories.service.js';
 import { StoriesService } from './stories/stories.service.js';
+import { StoryImagesService } from './stories/story-images.service.js';
 import { S3Storage, STORAGE } from './storage/storage.js';
 
 @Module({
@@ -60,6 +63,9 @@ import { S3Storage, STORAGE } from './storage/storage.js';
     CommentsService,
     NotificationsService,
     StoriesService,
+    MyStoriesService,
+    StoryImagesService,
+    ChaptersService,
     ImportService,
     ChapterVersionsService,
     DiscoveryService,
