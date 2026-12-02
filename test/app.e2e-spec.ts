@@ -147,6 +147,26 @@ describe('Inkwell API', () => {
     await http().patch('/me').set('Authorization', `Bearer ${ana}`).send({ handle: 'Con Espacios' }).expect(400);
   });
 
+  it('guarda qué versión de los términos aceptó cada cuenta y cuándo', async () => {
+    const VERSION = '2026-12-02';
+    // Registro con correo: la versión viaja en los metadatos de la cuenta.
+    const conCorreo = await token('15151515-1515-4151-8151-151515151515', 'acepta@example.com', { meta: { handle: 'acepta.correo', birthdate: '2000-01-01', terms: VERSION } });
+    const creado = (await http().get('/me').set('Authorization', `Bearer ${conCorreo}`).expect(200)).body;
+    expect(creado).toMatchObject({ termsVersion: VERSION, termsAcceptedAt: expect.any(String) });
+    // Con Google no hay formulario: se acepta en la bienvenida.
+    const google = await token('16161616-1616-4161-8161-161616161616', 'google@example.com');
+    const auth = { Authorization: `Bearer ${google}` };
+    expect((await http().get('/me').set(auth).expect(200)).body).toMatchObject({ termsVersion: null, termsAcceptedAt: null });
+    const viejo = await http().patch('/me').set(auth).send({ acceptTerms: '2020-01-01' }).expect(400);
+    expect(viejo.body.errors[0].campo).toBe('acceptTerms');
+    const aceptado = (await http().patch('/me').set(auth).send({ acceptTerms: VERSION }).expect(200)).body;
+    expect(aceptado).toMatchObject({ termsVersion: VERSION, termsAcceptedAt: expect.any(String) });
+    // Aceptar otra vez la misma versión no cambia la fecha.
+    const otraVez = (await http().patch('/me').set(auth).send({ acceptTerms: VERSION }).expect(200)).body;
+    expect(otraVez.termsAcceptedAt).toBe(aceptado.termsAcceptedAt);
+    expect((await http().get('/me/export').set(auth).expect(200)).body.perfil.terminos).toEqual({ version: VERSION, aceptados: aceptado.termsAcceptedAt });
+  });
+
   it('no deja tomar un nombre de usuario ajeno', async () => {
     await http().get('/me').set('Authorization', `Bearer ${beto}`).expect(200);
     await http().patch('/me').set('Authorization', `Bearer ${beto}`).send({ handle: 'ana.lee' }).expect(409);

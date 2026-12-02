@@ -99,7 +99,7 @@ export class AccountsService {
       cuenta: { id: user.id, correo: user.email },
       perfil: {
         usuario: profile.handle, nombre: profile.name, presentacion: profile.bio, enlace: profile.link,
-        foto: profile.avatarUrl, portada: profile.bannerUrl, nacimiento: profile.birthdate, verMas18: profile.showMature, gustos: profile.interests, rol: profile.role,
+        foto: profile.avatarUrl, portada: profile.bannerUrl, nacimiento: profile.birthdate, verMas18: profile.showMature, terminos: { version: profile.termsVersion, aceptados: profile.termsAcceptedAt }, gustos: profile.interests, rol: profile.role,
         creado: profile.createdAt,
       },
       historias: own.map((s) => ({

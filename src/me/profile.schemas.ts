@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TERMS_VERSION } from './terms.js';
 import { INTERESTS } from '../stories/stories.schemas.js';
 
 /** Edad mínima para tener cuenta. Debe coincidir con MIN_AGE del frontend. */
@@ -71,6 +72,8 @@ export const updateProfileSchema = z
     birthdate: birthdateSchema,
     /** Ver historias +18. Solo para mayores de edad (ver MeService.update). */
     showMature: z.boolean(),
+    /** Acepta los Términos y la Política de privacidad: tiene que ser la versión vigente. */
+    acceptTerms: z.literal(TERMS_VERSION, 'Los términos cambiaron mientras tenías la página abierta. Recarga y vuelve a aceptarlos.'),
     /** Gustos de lectura, sin repetidos. */
     interests: z.array(z.enum(INTERESTS)).max(INTERESTS.length).transform((list) => [...new Set(list)]),
   })

@@ -13,6 +13,7 @@ import { removeQuietly, STORAGE, type FileStorage } from '../storage/storage.js'
 import { AccountsService } from './accounts.service.js';
 import { ADULT_AGE } from '../visibility/visibility.js';
 import { ageFrom, birthdateSchema, handleSchema, type ProfilePatch } from './profile.schemas.js';
+import { TERMS_VERSION } from './terms.js';
 
 type ProfileRow = typeof profiles.$inferSelect;
 const COLUMN = { avatar: 'avatarUrl', banner: 'bannerUrl' } as const;
@@ -53,6 +54,8 @@ export class MeService {
     if (!(await this.directory.exists(user.id))) throw new UnauthorizedException('Esta cuenta ya no existe.');
 
     const wanted = handleSchema.safeParse(user.signup.handle);
+    // Quien se registró con correo aceptó los términos en el formulario: llega la versión en su sesión.
+    const accepted = user.signup.terms === TERMS_VERSION ? { termsVersion: TERMS_VERSION, termsAcceptedAt: new Date() } : {};
     const birth = birthdateSchema.safeParse(user.signup.birthdate);
     const birthdate = birth.success ? birth.data : null;
     const role = user.email && adminEmails(this.env).has(user.email.toLowerCase()) ? 'admin' : 'lector';
@@ -61,7 +64,7 @@ export class MeService {
       // Sin `target`: ignora el choque tanto por id (otra petición lo creó) como por nombre ocupado.
       const [created] = await this.db
         .insert(profiles)
-        .values({ id: user.id, handle, name: handle, birthdate, role })
+        .values({ id: user.id, handle, name: handle, birthdate, role, ...accepted })
         .onConflictDoNothing()
         .returning();
       if (created) return created;
@@ -90,9 +93,12 @@ export class MeService {
       });
     }
     try {
+      const { acceptTerms, ...fields } = patch;
+      // Aceptar de nuevo la misma versión no cambia la fecha: queda la primera vez (idempotente).
+      const terms = acceptTerms && current.termsVersion !== acceptTerms ? { termsVersion: acceptTerms, termsAcceptedAt: new Date() } : {};
       const [updated] = await this.db
         .update(profiles)
-        .set({ ...patch, updatedAt: new Date() })
+        .set({ ...fields, ...terms, updatedAt: new Date() })
         .where(eq(profiles.id, user.id))
         .returning();
       return updated;

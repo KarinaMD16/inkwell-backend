@@ -11,7 +11,7 @@ export interface AuthUser {
    * Lo que la persona escribió al registrarse con correo (Supabase lo guarda en user_metadata).
    * Solo se usa una vez, al crear su perfil, y se valida igual que cualquier otro dato.
    */
-  signup: { handle?: unknown; birthdate?: unknown };
+  signup: { handle?: unknown; birthdate?: unknown; terms?: unknown };
   /** Cuándo se identificó por última vez de verdad (contraseña, Google, enlace), en segundos. Renovar la sesión no lo cambia. */
   authTime: number;
   /** Lo completa AuthGuard con lo guardado en el perfil. */
@@ -74,7 +74,7 @@ export class AuthService {
     return {
       id: payload.sub,
       email: typeof payload.email === 'string' ? payload.email : null,
-      signup: { handle: meta.handle, birthdate: meta.birthdate },
+      signup: { handle: meta.handle, birthdate: meta.birthdate, terms: meta.terms },
       authTime: authTime(payload),
       role: 'lector',
       suspended: false,
