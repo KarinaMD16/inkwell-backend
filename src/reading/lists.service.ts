@@ -19,6 +19,8 @@ export type CreateList = z.infer<typeof createListSchema>;
 export type UpdateList = z.infer<typeof updateListSchema>;
 
 const NOT_FOUND = 'No encontramos esa lista';
+/** Cuántos lomos se dibujan por lista. */
+const PREVIEW = 3;
 const SAME_NAME = 'Ya tienes una lista con ese nombre';
 
 /** Un id de lista que no es un uuid no existe: se responde 404 sin preguntarle a la base. */
@@ -49,7 +51,7 @@ export class ListsService {
         .innerJoin(stories, eq(stories.id, readingListItems.storyId))
         .where(and(eq(readingListItems.listId, readingLists.id), eq(stories.slug, slug))))
       : sql<boolean>`false`;
-    return this.db
+    const lists = await this.db
       .select({
         id: readingLists.id, name: readingLists.name, isPublic: readingLists.isPublic,
         stories: sql<number>`(${total})`.mapWith(Number), hasStory: has, updatedAt: readingLists.updatedAt,
@@ -57,6 +59,26 @@ export class ListsService {
       .from(readingLists)
       .where(eq(readingLists.userId, userId))
       .orderBy(desc(readingLists.updatedAt));
+    return this.withPreview(lists, 'propias');
+  }
+
+  /**
+   * Los colores de los primeros libros de cada lista, para dibujar sus lomos en la repisa.
+   * En tus propias listas se ven todos; en las de otra persona, solo los que quien mira puede ver
+   * (con `viewer: null`, lo apto para alguien sin cuenta).
+   */
+  private async withPreview<T extends { id: string }>(lists: T[], scope: 'propias' | { viewer: Viewer | null }): Promise<(T & { preview: { color: string; ink: string }[] })[]> {
+    if (!lists.length) return [];
+    const rows = await this.db
+      .select({ listId: readingListItems.listId, color: stories.color, ink: stories.ink })
+      .from(readingListItems)
+      .innerJoin(stories, eq(stories.id, readingListItems.storyId))
+      .where(and(inArray(readingListItems.listId, lists.map((l) => l.id)), scope === 'propias' ? undefined : visibleTo(this.db, scope.viewer)))
+      .orderBy(asc(readingListItems.addedAt));
+    return lists.map((l) => ({
+      ...l,
+      preview: rows.filter((r) => r.listId === l.id).slice(0, PREVIEW).map(({ color, ink }) => ({ color, ink })),
+    }));
   }
 
   async create(userId: string, input: CreateList) {
@@ -134,11 +156,12 @@ export class ListsService {
     const visible = this.db.select({ c: count() }).from(readingListItems)
       .innerJoin(stories, eq(stories.id, readingListItems.storyId))
       .where(and(eq(readingListItems.listId, readingLists.id), visibleTo(this.db, viewer)));
-    return this.db
+    const lists = await this.db
       .select({ id: readingLists.id, name: readingLists.name, stories: sql<number>`(${visible})`.mapWith(Number), updatedAt: readingLists.updatedAt })
       .from(readingLists)
       .where(and(eq(readingLists.userId, owner.id), eq(readingLists.isPublic, true)))
       .orderBy(desc(readingLists.updatedAt));
+    return this.withPreview(lists, { viewer });
   }
 
   /** Agregar dos veces deja una sola copia (idempotente). Solo entra lo que puedes ver. */

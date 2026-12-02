@@ -131,8 +131,15 @@
     {
       "idx": 18,
       "version": "7",
+      "when": 1796234652255,
+      "tag": "0018_crear_sin_duplicar",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
       "when": 1796240147970,
-      "tag": "0018_aceptacion_de_terminos",
+      "tag": "0019_aceptacion_de_terminos",
       "breakpoints": true
     }
   ]

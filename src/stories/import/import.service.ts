@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import { StoriesService } from '../stories.service.js';
+import { MyStoriesService } from '../my-stories.service.js';
 import { detectChapters, type ImportMode } from './detect.js';
 import { fetchGoogleDoc, readDocx, readEpub, sniff } from './files.js';
 
@@ -17,10 +17,10 @@ function titleFromName(name: string | undefined): string {
  */
 @Injectable()
 export class ImportService {
-  constructor(@Inject(StoriesService) private readonly stories: StoriesService) {}
+  constructor(@Inject(MyStoriesService) private readonly myStories: MyStoriesService) {}
 
   async fromFile(userId: string, slug: string, file: { buffer: Buffer; originalname?: string } | undefined, mode: ImportMode) {
-    await this.stories.owned(userId, slug);
+    await this.myStories.owned(userId, slug);
     if (!file?.buffer?.length) throw new BadRequestException('Falta el archivo (campo "file")');
     const source = sniff(file.buffer);
     const raw = source === 'docx' ? await readDocx(file.buffer) : readEpub(file.buffer);
@@ -28,7 +28,7 @@ export class ImportService {
   }
 
   async fromGoogle(userId: string, slug: string, url: string, mode: ImportMode) {
-    await this.stories.owned(userId, slug);
+    await this.myStories.owned(userId, slug);
     const buffer = await fetchGoogleDoc(url);
     if (sniff(buffer) !== 'docx') throw new BadRequestException('Google Docs no entregó un documento válido.');
     return this.result(await readDocx(buffer), mode, '', 'gdocs');

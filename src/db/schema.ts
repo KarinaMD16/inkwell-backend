@@ -24,6 +24,11 @@ export type ChatTheme = (typeof CHAT_THEMES)[number];
 /** Tema y estilo de chat que eligió la autora para su historia: los chats nuevos salen así. */
 export type ChatStyle = { theme: ChatTheme; group: boolean };
 
+/** Los dos tipos de post de red social. */
+export const POST_VARIANTS = ['texto', 'imagen'] as const;
+export type PostVariant = (typeof POST_VARIANTS)[number];
+export type PostComment = { who: string; text: string };
+
 export type Block = (
   | { type: 'p'; text: string; align?: Align; marks?: Mark[] }
   | {
@@ -33,7 +38,29 @@ export type Block = (
     /** Grupal: cada mensaje recibido lleva el nombre de quien lo manda. Sin dato: grupal. */
     group?: boolean;
   }
-  | { type: 'post'; author: string; text: string }
+  | {
+    type: 'post';
+    /** Usuario de quien publica, sin "@". */
+    author: string;
+    /** El texto del post (en el de imagen, el pie de foto). */
+    text: string;
+    /** Post de texto o con una imagen. Sin dato: de texto (así eran los posts de antes). */
+    variant?: PostVariant;
+    /** Nombre que se muestra arriba del usuario. */
+    name?: string;
+    /** Fecha de publicación tal como la escribe la autora ("hace 2 h", "14 de febrero"). */
+    date?: string;
+    /** Solo el de imagen: URL de la imagen subida a nuestro almacenamiento (ver checkPostImages en stories/post-images.ts). */
+    image?: string;
+    /** Descripción de la imagen para lectores de pantalla. */
+    alt?: string;
+    /** Usuarios a los que les gustó, en orden. */
+    likedBy?: string[];
+    /** Total de "me gusta" que se muestra; si es menor que `likedBy`, cuenta `likedBy`. */
+    likes?: number;
+    /** Comentarios (o respuestas, en el de texto) simulados. */
+    comments?: PostComment[];
+  }
   | { type: 'ficha'; name: string; tags: string[]; text: string }
   | { type: 'interludio'; text: string }
 ) & {
@@ -150,10 +177,13 @@ export const stories = pgTable('stories', {
   removedReason: text('removed_reason'),
   /** Título, frase gancho y etiquetas en minúsculas y sin tildes: sobre esto corre la búsqueda. */
   searchText: text('search_text').notNull().default(''),
+  /** Clave que manda la web al crear: si la misma petición llega dos veces, devuelve la misma historia. */
+  requestId: uuid('request_id'),
   createdAt,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('stories_author').on(t.authorId),
+  uniqueIndex('stories_author_request').on(t.authorId, t.requestId),
   index('stories_search').using('gin', sql`to_tsvector('simple', ${t.searchText})`),
 ]).enableRLS();
 
@@ -175,9 +205,11 @@ export const chapters = pgTable('chapters', {
    * (otra pestaña u otro dispositivo guardó antes), la API no pisa nada y responde 409.
    */
   revision: integer('revision').notNull().default(1),
+  /** Clave que manda la web al crear: si la misma petición llega dos veces, devuelve el mismo capítulo. */
+  requestId: uuid('request_id'),
   createdAt,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [uniqueIndex('chapters_story_n').on(t.storyId, t.n)]).enableRLS();
+}, (t) => [uniqueIndex('chapters_story_n').on(t.storyId, t.n), uniqueIndex('chapters_story_request').on(t.storyId, t.requestId)]).enableRLS();
 
 /**
  * Historial de un capítulo: copias de cómo estaba antes de un cambio, para poder volver atrás.

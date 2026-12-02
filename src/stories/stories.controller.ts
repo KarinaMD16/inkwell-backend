@@ -8,12 +8,16 @@ import {
   createChapterSchema, createStorySchema, type CreateChapter, type CreateStory,
 } from './stories.schemas.js';
 import type { Viewer } from '../visibility/visibility.js';
+import { ChaptersService } from './chapters.service.js';
+import { MyStoriesService } from './my-stories.service.js';
 import { StoriesService } from './stories.service.js';
 
 @Controller('stories')
 export class StoriesController {
   constructor(
     @Inject(StoriesService) private readonly stories: StoriesService,
+    @Inject(MyStoriesService) private readonly myStories: MyStoriesService,
+    @Inject(ChaptersService) private readonly myChapters: ChaptersService,
     @Inject(MeService) private readonly me: MeService,
   ) {}
 
@@ -51,13 +55,13 @@ export class StoriesController {
   @UseGuards(AuthGuard)
   async create(@CurrentUser() user: AuthUser, @Body(new ZodPipe(createStorySchema)) body: CreateStory) {
     await this.me.getOrCreate(user);
-    return this.stories.create(user.id, body);
+    return this.myStories.create(user.id, body);
   }
 
   @Post(':slug/chapters')
   @UseGuards(AuthGuard)
   addChapter(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body(new ZodPipe(createChapterSchema)) body: CreateChapter) {
-    return this.stories.addChapter(user.id, slug, body);
+    return this.myChapters.addChapter(user.id, slug, body);
   }
 
   /** Sin caché: la respuesta depende de quien pregunta. */
