@@ -17,8 +17,8 @@ const LIMIT = 40;
 
 type Actor = { handle: string; name: string; avatarUrl: string | null };
 export type Notice =
-  | { kind: 'capitulo'; at: Date; actor: Actor; story: { slug: string; title: string }; chapter: { n: number; title: string } }
-  | { kind: 'respuesta' | 'comentario'; at: Date; actor: Actor; story: { slug: string; title: string }; chapter: { n: number; title: string }; comment: { id: string; block: string | null; excerpt: string } }
+  | { kind: 'capitulo'; at: Date; actor: Actor; story: { slug: string; title: string; color: string; ink: string }; chapter: { n: number; title: string } }
+  | { kind: 'respuesta' | 'comentario'; at: Date; actor: Actor; story: { slug: string; title: string; color: string; ink: string }; chapter: { n: number; title: string }; comment: { id: string; block: string | null; excerpt: string } }
   | { kind: 'seguidor'; at: Date; actor: Actor };
 
 const actorCols = { handle: profiles.handle, name: profiles.name, avatarUrl: profiles.avatarUrl };
@@ -95,7 +95,7 @@ export class NotificationsService {
     const inShelf = this.db.select({ id: library.storyId }).from(library).where(eq(library.userId, viewer.id));
     const followed = this.db.select({ id: follows.followedId }).from(follows).where(eq(follows.followerId, viewer.id));
     const rows = await this.db
-      .select({ at: chapters.publishedAt, n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, actor: actorCols })
+      .select({ at: chapters.publishedAt, n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, color: stories.color, ink: stories.ink, actor: actorCols })
       .from(chapters)
       .innerJoin(stories, eq(stories.id, chapters.storyId))
       .innerJoin(profiles, eq(profiles.id, stories.authorId))
@@ -105,7 +105,7 @@ export class NotificationsService {
       ))
       .orderBy(desc(chapters.publishedAt)).limit(LIMIT);
     return rows.map((r) => ({
-      kind: 'capitulo', at: r.at!, actor: r.actor, story: { slug: r.slug, title: r.title }, chapter: { n: r.n, title: r.chapterTitle },
+      kind: 'capitulo', at: r.at!, actor: r.actor, story: { slug: r.slug, title: r.title, color: r.color, ink: r.ink }, chapter: { n: r.n, title: r.chapterTitle },
     }));
   }
 
@@ -115,7 +115,7 @@ export class NotificationsService {
     const rows = await this.db
       .select({
         at: comments.createdAt, id: comments.id, block: comments.blockId, body: comments.body,
-        n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, actor: actorCols,
+        n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, color: stories.color, ink: stories.ink, actor: actorCols,
       })
       .from(comments)
       .innerJoin(parent, eq(parent.id, comments.parentId))
@@ -128,7 +128,7 @@ export class NotificationsService {
       ))
       .orderBy(desc(comments.createdAt)).limit(LIMIT);
     return rows.map((r) => ({
-      kind: 'respuesta', at: r.at, actor: r.actor, story: { slug: r.slug, title: r.title },
+      kind: 'respuesta', at: r.at, actor: r.actor, story: { slug: r.slug, title: r.title, color: r.color, ink: r.ink },
       chapter: { n: r.n, title: r.chapterTitle }, comment: { id: r.id, block: r.block, excerpt: excerpt(r.body) },
     }));
   }
@@ -138,7 +138,7 @@ export class NotificationsService {
     const rows = await this.db
       .select({
         at: comments.createdAt, id: comments.id, block: comments.blockId, body: comments.body,
-        n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, actor: actorCols,
+        n: this.liveNumber(), chapterTitle: chapters.title, slug: stories.slug, title: stories.title, color: stories.color, ink: stories.ink, actor: actorCols,
       })
       .from(comments)
       .innerJoin(chapters, eq(chapters.id, comments.chapterId))
@@ -150,7 +150,7 @@ export class NotificationsService {
       ))
       .orderBy(desc(comments.createdAt)).limit(LIMIT);
     return rows.map((r) => ({
-      kind: 'comentario', at: r.at, actor: r.actor, story: { slug: r.slug, title: r.title },
+      kind: 'comentario', at: r.at, actor: r.actor, story: { slug: r.slug, title: r.title, color: r.color, ink: r.ink },
       chapter: { n: r.n, title: r.chapterTitle }, comment: { id: r.id, block: r.block, excerpt: excerpt(r.body) },
     }));
   }
