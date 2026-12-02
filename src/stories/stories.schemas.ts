@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CHAT_THEMES } from '../db/schema.js';
+import { CHAT_THEMES, POST_VARIANTS } from '../db/schema.js';
 import { BLOCK_ID, withIds } from './block-ids.js';
 
 // Catálogos. El frontend usa las mismas listas (src/lib/data.ts): si cambias una, cambia la otra.
@@ -109,7 +109,18 @@ const block = z.discriminatedUnion('type', [
     id, type: z.literal('chat'), title: clean(120), messages: z.array(z.object({ who: clean(40), text: clean(4000), me: z.boolean().optional() })).max(2000),
     theme: z.enum(CHAT_THEMES).optional(), group: z.boolean().optional(),
   }),
-  z.object({ id, type: z.literal('post'), author: clean(40), text: clean(4000) }),
+  z.object({
+    id, type: z.literal('post'), author: clean(40), text: clean(4000),
+    variant: z.enum(POST_VARIANTS).optional(),
+    name: clean(60).optional(),
+    date: clean(40).optional(),
+    // Que sea nuestra y de esta historia se revisa al guardar (checkPostImages en post-images.ts).
+    image: z.string().url().max(500).optional(),
+    alt: clean(300).optional(),
+    likedBy: z.array(clean(40)).max(30).optional(),
+    likes: z.number().int().min(0).max(999_999_999).optional(),
+    comments: z.array(z.object({ who: clean(40), text: clean(2000) })).max(300).optional(),
+  }),
   z.object({ id, type: z.literal('ficha'), name: clean(80), tags: z.array(clean(40)).max(12).default([]), text: clean(10_000) }),
   z.object({ id, type: z.literal('interludio'), text }),
 ]);

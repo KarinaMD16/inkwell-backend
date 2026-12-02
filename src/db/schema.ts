@@ -24,6 +24,11 @@ export type ChatTheme = (typeof CHAT_THEMES)[number];
 /** Tema y estilo de chat que eligió la autora para su historia: los chats nuevos salen así. */
 export type ChatStyle = { theme: ChatTheme; group: boolean };
 
+/** Los dos tipos de post de red social. */
+export const POST_VARIANTS = ['texto', 'imagen'] as const;
+export type PostVariant = (typeof POST_VARIANTS)[number];
+export type PostComment = { who: string; text: string };
+
 export type Block = (
   | { type: 'p'; text: string; align?: Align; marks?: Mark[] }
   | {
@@ -33,7 +38,29 @@ export type Block = (
     /** Grupal: cada mensaje recibido lleva el nombre de quien lo manda. Sin dato: grupal. */
     group?: boolean;
   }
-  | { type: 'post'; author: string; text: string }
+  | {
+    type: 'post';
+    /** Usuario de quien publica, sin "@". */
+    author: string;
+    /** El texto del post (en el de imagen, el pie de foto). */
+    text: string;
+    /** Post de texto o con una imagen. Sin dato: de texto (así eran los posts de antes). */
+    variant?: PostVariant;
+    /** Nombre que se muestra arriba del usuario. */
+    name?: string;
+    /** Fecha de publicación tal como la escribe la autora ("hace 2 h", "14 de febrero"). */
+    date?: string;
+    /** Solo el de imagen: URL de la imagen subida a nuestro almacenamiento (ver checkPostImages en stories/post-images.ts). */
+    image?: string;
+    /** Descripción de la imagen para lectores de pantalla. */
+    alt?: string;
+    /** Usuarios a los que les gustó, en orden. */
+    likedBy?: string[];
+    /** Total de "me gusta" que se muestra; si es menor que `likedBy`, cuenta `likedBy`. */
+    likes?: number;
+    /** Comentarios (o respuestas, en el de texto) simulados. */
+    comments?: PostComment[];
+  }
   | { type: 'ficha'; name: string; tags: string[]; text: string }
   | { type: 'interludio'; text: string }
 ) & {

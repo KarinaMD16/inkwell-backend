@@ -9,6 +9,8 @@ export const IMAGE_KINDS = {
   cover: { width: 800, height: 1200, quality: 82 },
   /** Lomo de una historia: angosto y alto, como en la repisa. */
   spine: { width: 200, height: 1000, quality: 82 },
+  /** Imagen de un post de red social dentro de un capítulo: cuadrada. */
+  post: { width: 1080, height: 1080, quality: 80 },
 } as const;
 /** Las dos imágenes de un perfil. */
 export type ImageKind = 'avatar' | 'banner';

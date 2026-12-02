@@ -40,6 +40,12 @@ class MemoryStorage implements FileStorage {
   async removeByUrl(url: string) {
     this.files.delete(url.replace('https://archivos.prueba/', ''));
   }
+  async removePrefix(prefix: string) {
+    for (const key of this.files.keys()) if (key.startsWith(prefix)) this.files.delete(key);
+  }
+  keyOf(url: string) {
+    return url.startsWith('https://archivos.prueba/') ? url.replace('https://archivos.prueba/', '') : null;
+  }
 }
 const files = new MemoryStorage();
 /** Cuentas de Supabase borradas en las pruebas. */
@@ -508,6 +514,34 @@ describe('Inkwell API', () => {
       await http().delete(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(204);
     });
 
+    it('posts de red social: de texto y con imagen, que tiene que ser de la historia', async () => {
+      // Los posts de antes (solo usuario y texto) siguen valiendo.
+      const old = { type: 'post', author: 'lau', text: 'hola' };
+      const texto = { type: 'post', variant: 'texto', author: 'mina', name: 'Mina', date: 'hace 2 h', text: 'no puedo más', likes: 120, comments: [{ who: 'lau', text: 'jaja' }] };
+      const art = await sharp({ create: { width: 1600, height: 900, channels: 3, background: '#2EC4B6' } }).jpeg().toBuffer();
+      await http().post('/me/stories/el-coro/images').set(other()).attach('file', art, 'foto.jpg').expect(404);
+      await http().post('/me/stories/el-coro/images').set(auth()).attach('file', Buffer.from('no soy imagen'), 'foto.jpg').expect(400);
+      const up = await http().post('/me/stories/el-coro/images').set(auth()).attach('file', art, 'foto.jpg').expect(201);
+      expect(await sharp(files.files.get(up.body.url.replace('https://archivos.prueba/', ''))!).metadata()).toMatchObject({ format: 'webp', width: 1080, height: 1080 });
+      const imagen = { type: 'post', variant: 'imagen', author: 'lau', name: 'Lau', date: '14 de febrero', text: 'atardecer', image: up.body.url, alt: 'El sol sobre el mar', likedBy: ['mina', 'cris'], likes: 3, comments: [{ who: 'mina', text: 'qué foto' }] };
+      const made = await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Posts', content: [old, texto, imagen] }).expect(201);
+      expect(made.body.words).toBe(1 + 3 + 1 + 1 + 2);
+      const full = await http().get(`/me/stories/el-coro/chapters/${made.body.id}`).set(auth()).expect(200);
+      expect(full.body.content).toMatchObject([old, texto, imagen]);
+
+      // Una imagen de otro sitio o de otra historia no se acepta, ni al crear ni al guardar.
+      const chapterUrl = `/me/stories/el-coro/chapters/${made.body.id}`;
+      for (const image of ['https://otro.example/rastreo.png', 'https://archivos.prueba/posts/otra-historia/x.webp', 'https://archivos.prueba/covers/x.webp']) {
+        await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...imagen, image }] }).expect(400);
+        await http().patch(chapterUrl).set(auth()).send({ content: [{ ...imagen, image }] }).expect(400);
+      }
+      await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...texto, variant: 'video' }] }).expect(400);
+      await http().post('/stories/el-coro/chapters').set(auth()).send({ title: 'Mal', content: [{ ...texto, likes: -1 }] }).expect(400);
+      await http().delete(chapterUrl).set(auth()).expect(204);
+      expect(files.files.size).toBe(1);
+      files.files.clear();
+    });
+
     it('busca sin tildes y por prefijo, e incluye y excluye etiquetas', async () => {
       expect(slugs((await http().get('/stories').query({ q: 'DIJO cor' })).body)).toEqual(['el-coro']);
       expect(slugs((await http().get('/stories').query({ q: 'slow' })).body)).toEqual(['el-coro']);
@@ -567,7 +601,12 @@ describe('Inkwell API', () => {
       await http().get('/stories/el-coro').expect(200);
 
       await http().delete('/me/stories/el-coro').set(other()).expect(404);
+      // Al borrar la historia se van también las imágenes de sus posts.
+      const art = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#2EC4B6' } }).png().toBuffer();
+      await http().post('/me/stories/el-coro/images').set(auth()).attach('file', art, 'foto.png').expect(201);
+      expect([...files.files.keys()].some((k) => k.startsWith('posts/'))).toBe(true);
       await http().delete('/me/stories/el-coro').set(auth()).expect(204);
+      expect([...files.files.keys()].some((k) => k.startsWith('posts/'))).toBe(false);
       await http().get('/me/stories/el-coro').set(auth()).expect(404);
       expect((await http().get('/tags').query({ q: 'slow' })).body).toEqual([]);
       await http().delete('/me/stories/vacia').set(auth()).expect(204);

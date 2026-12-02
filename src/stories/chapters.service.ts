@@ -4,7 +4,9 @@ import { DB, type Db } from '../db/db.module.js';
 import { chapters, stories } from '../db/schema.js';
 import { chapterView, countWords, fullChapter } from './chapter-view.js';
 import { keepVersion, reasonToKeep } from './chapter-versions.js';
+import { STORAGE, type FileStorage } from '../storage/storage.js';
 import { MyStoriesService, type StoryRow } from './my-stories.service.js';
+import { checkPostImages } from './post-images.js';
 import type { ChapterOrder, CreateChapter, ImportChapters, PublishChapter, UpdateChapter } from './stories.schemas.js';
 import { recount, tagIdsOf, type Tx } from './tagging.js';
 
@@ -21,6 +23,7 @@ const lastN = (tx: Tx, storyId: string) =>
 export class ChaptersService {
   constructor(
     @Inject(DB) private readonly db: Db,
+    @Inject(STORAGE) private readonly storage: FileStorage,
     @Inject(MyStoriesService) private readonly myStories: MyStoriesService,
   ) {}
 
@@ -54,6 +57,7 @@ export class ChaptersService {
   async addChapter(userId: string, slug: string, input: CreateChapter) {
     const story = await this.myStories.owned(userId, slug);
     const { requestId = null } = input;
+    checkPostImages(this.storage, story.id, input.content);
     return this.db.transaction(async (tx) => {
       // Con la historia bloqueada, un reintento que llega a la vez espera y ve el capítulo ya creado.
       await lockStory(tx, story.id);
@@ -88,6 +92,7 @@ export class ChaptersService {
   async importChapters(userId: string, slug: string, input: ImportChapters) {
     const story = await this.myStories.owned(userId, slug);
     const { from, chapters: list } = input;
+    for (const c of list) checkPostImages(this.storage, story.id, c.content);
     return this.db.transaction(async (tx) => {
       await lockStory(tx, story.id);
       const [{ last }] = await lastN(tx, story.id);
@@ -116,6 +121,7 @@ export class ChaptersService {
   async updateChapter(userId: string, slug: string, id: string, input: UpdateChapter) {
     const story = await this.myStories.owned(userId, slug);
     const { revision, keepVersion: forceCopy, ...patch } = input;
+    checkPostImages(this.storage, story.id, patch.content);
     const now = new Date();
     const saved = await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(chapters).where(and(eq(chapters.id, id), eq(chapters.storyId, story.id))).for('update');

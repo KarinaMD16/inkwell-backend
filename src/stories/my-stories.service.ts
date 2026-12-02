@@ -5,6 +5,7 @@ import { DB, type Db } from '../db/db.module.js';
 import { chapters, profiles, stories } from '../db/schema.js';
 import { removeQuietly, STORAGE, type FileStorage } from '../storage/storage.js';
 import { stateOf } from './chapter-view.js';
+import { postImagesPrefix } from './post-images.js';
 import type { CreateStory, UpdateStory } from './stories.schemas.js';
 import { StoriesService } from './stories.service.js';
 import { recount, saveTags, tagIdsOf, type Tagged } from './tagging.js';
@@ -131,5 +132,11 @@ export class MyStoriesService {
       await recount(tx, used);
     });
     await removeQuietly(this.storage, this.log, story.coverUrl, story.spineUrl);
+    // Las imágenes de sus posts también. Es limpieza: si falla, solo se avisa en el log.
+    try {
+      await this.storage.removePrefix(postImagesPrefix(story.id));
+    } catch (err) {
+      this.log.warn(`No se pudieron borrar las imágenes de posts de ${story.id}: ${(err as Error).message}`);
+    }
   }
 }

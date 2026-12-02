@@ -6,8 +6,9 @@ import { stories } from '../db/schema.js';
 import { processImage } from '../storage/images.js';
 import { removeQuietly, STORAGE, type FileStorage } from '../storage/storage.js';
 import { MyStoriesService } from './my-stories.service.js';
+import { postImagesPrefix } from './post-images.js';
 
-/** Portada y lomo de una historia, para quien la escribe. */
+/** Portada, lomo e imágenes de posts de una historia, para quien la escribe. */
 @Injectable()
 export class StoryImagesService {
   private readonly log = new Logger(StoryImagesService.name);
@@ -53,10 +54,21 @@ export class StoryImagesService {
     return { spineImage: null, spine };
   }
 
+  /**
+   * Sube la imagen de un post de red social (queda cuadrada, 1080×1080 WebP) y devuelve su URL. El editor
+   * la pone en el bloque; se guarda con el capítulo, y solo se aceptan imágenes de la misma historia
+   * (ver checkPostImages en post-images.ts).
+   */
+  async addPostImage(userId: string, slug: string, file: Buffer) {
+    const story = await this.myStories.owned(userId, slug);
+    return { url: await this.store(story.id, 'post', file) };
+  }
+
   /** Procesa la imagen (ver processImage) y la guarda con un nombre propio, nunca el del archivo. */
-  private async store(storyId: string, kind: 'cover' | 'spine', file: Buffer) {
+  private async store(storyId: string, kind: 'cover' | 'spine' | 'post', file: Buffer) {
     const webp = await processImage(file, kind);
-    const key = `${kind === 'cover' ? 'covers' : 'spines'}/${storyId}/${Date.now().toString(36)}-${randomBytes(4).toString('hex')}.webp`;
+    const folder = kind === 'post' ? postImagesPrefix(storyId) : `${kind === 'cover' ? 'covers' : 'spines'}/${storyId}/`;
+    const key = `${folder}${Date.now().toString(36)}-${randomBytes(4).toString('hex')}.webp`;
     return this.storage.put(key, webp, 'image/webp');
   }
 }

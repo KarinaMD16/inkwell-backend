@@ -6,7 +6,8 @@ export const stateOf = (publishedAt: Date | null) => (!publishedAt ? 'borrador' 
 
 export function countWords(content: Block[]): number {
   const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
-  return content.reduce((n, b) => n + (b.type === 'chat' ? b.messages.reduce((m, msg) => m + words(msg.text), 0) : words(b.text)), 0);
+  const sum = (list: { text: string }[]) => list.reduce((m, x) => m + words(x.text), 0);
+  return content.reduce((n, b) => n + (b.type === 'chat' ? sum(b.messages) : words(b.text) + (b.type === 'post' ? sum(b.comments ?? []) : 0)), 0);
 }
 
 /** Un capítulo en el índice de quien escribe, sin el texto. */
