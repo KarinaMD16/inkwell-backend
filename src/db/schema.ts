@@ -147,10 +147,13 @@ export const stories = pgTable('stories', {
   removedReason: text('removed_reason'),
   /** Título, frase gancho y etiquetas en minúsculas y sin tildes: sobre esto corre la búsqueda. */
   searchText: text('search_text').notNull().default(''),
+  /** Clave que manda la web al crear: si la misma petición llega dos veces, devuelve la misma historia. */
+  requestId: uuid('request_id'),
   createdAt,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('stories_author').on(t.authorId),
+  uniqueIndex('stories_author_request').on(t.authorId, t.requestId),
   index('stories_search').using('gin', sql`to_tsvector('simple', ${t.searchText})`),
 ]).enableRLS();
 
@@ -172,9 +175,11 @@ export const chapters = pgTable('chapters', {
    * (otra pestaña u otro dispositivo guardó antes), la API no pisa nada y responde 409.
    */
   revision: integer('revision').notNull().default(1),
+  /** Clave que manda la web al crear: si la misma petición llega dos veces, devuelve el mismo capítulo. */
+  requestId: uuid('request_id'),
   createdAt,
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [uniqueIndex('chapters_story_n').on(t.storyId, t.n)]).enableRLS();
+}, (t) => [uniqueIndex('chapters_story_n').on(t.storyId, t.n), uniqueIndex('chapters_story_request').on(t.storyId, t.requestId)]).enableRLS();
 
 /**
  * Historial de un capítulo: copias de cómo estaba antes de un cambio, para poder volver atrás.

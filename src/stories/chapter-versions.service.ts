@@ -5,23 +5,24 @@ import { chapterVersions, chapters, stories } from '../db/schema.js';
 import { withIds } from './block-ids.js';
 import { keepVersion, prune } from './chapter-versions.js';
 import type { VersionCopy } from './stories.schemas.js';
-import { countWords, StoriesService } from './stories.service.js';
+import { countWords, fullChapter } from './chapter-view.js';
+import { ChaptersService } from './chapters.service.js';
 
 /**
  * El historial de versiones de un capítulo, para quien lo escribe: ver las copias, abrir una,
- * restaurarla o guardar aparte una versión propia. Las copias automáticas las hace StoriesService
+ * restaurarla o guardar aparte una versión propia. Las copias automáticas las hace ChaptersService
  * al guardar y al publicar (ver chapter-versions.ts).
  */
 @Injectable()
 export class ChapterVersionsService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(StoriesService) private readonly stories: StoriesService,
+    @Inject(ChaptersService) private readonly chapters: ChaptersService,
   ) {}
 
   /** Las copias, de la más nueva a la más vieja, sin el texto (para la lista). */
   async list(userId: string, slug: string, chapterId: string) {
-    const { chapter } = await this.stories.ownedChapter(userId, slug, chapterId);
+    const { chapter } = await this.chapters.ownedChapter(userId, slug, chapterId);
     return this.db
       .select({
         id: chapterVersions.id, revision: chapterVersions.revision, title: chapterVersions.title, words: chapterVersions.words,
@@ -34,7 +35,7 @@ export class ChapterVersionsService {
 
   /** Una copia completa, para verla antes de restaurar. */
   async get(userId: string, slug: string, chapterId: string, versionId: string) {
-    const { chapter } = await this.stories.ownedChapter(userId, slug, chapterId);
+    const { chapter } = await this.chapters.ownedChapter(userId, slug, chapterId);
     const [version] = await this.db.select().from(chapterVersions)
       .where(and(eq(chapterVersions.id, versionId), eq(chapterVersions.chapterId, chapter.id)));
     if (!version) throw new NotFoundException('No encontramos esa versión');
@@ -46,7 +47,7 @@ export class ChapterVersionsService {
    * Si el capítulo está publicado, quien lee ve la versión restaurada de inmediato.
    */
   async restore(userId: string, slug: string, chapterId: string, versionId: string) {
-    const { story, chapter } = await this.stories.ownedChapter(userId, slug, chapterId);
+    const { story, chapter } = await this.chapters.ownedChapter(userId, slug, chapterId);
     const now = new Date();
     const saved = await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(chapters).where(eq(chapters.id, chapter.id)).for('update');
@@ -65,12 +66,12 @@ export class ChapterVersionsService {
       await tx.update(stories).set({ updatedAt: now }).where(eq(stories.id, story.id));
       return row;
     });
-    return this.stories.fullChapter(saved);
+    return fullChapter(saved);
   }
 
   /** Guarda aparte una versión que no se aplica al capítulo: la propia, cuando en un conflicto se elige la otra. */
   async saveCopy(userId: string, slug: string, chapterId: string, copy: VersionCopy) {
-    const { chapter } = await this.stories.ownedChapter(userId, slug, chapterId);
+    const { chapter } = await this.chapters.ownedChapter(userId, slug, chapterId);
     const now = new Date();
     await this.db.transaction(async (tx) => {
       await tx.insert(chapterVersions).values({

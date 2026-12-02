@@ -5,10 +5,8 @@
 ## Permisos y contenido (bloque siguiente)
 - **Contenido +18 por edad (regla 17):** la API no filtra por clasificación; las historias +18 le llegan a cualquiera. Filtrar en el servidor según la edad de la cuenta (sin cuenta y 13–15: todo público y +13; 16–17: +16; +18 solo mayores que lo activen) en lista, ficha, índice y capítulo. El interruptor "Mostrar +16 y +18" de Ajustes debe guardarse en el perfil (hoy vive en el navegador y nada lo usa). El front solo puede cachear públicamente lo apto para todos.
 - **Repisa:** `PUT /me/library/:slug` acepta historias no publicadas o escondidas, y la repisa muestra su título y portada. Solo debe aceptar historias visibles.
-- **403 → 404:** gestionar una historia ajena responde 403 y confirma que existe; debe ser 404.
-- **Idempotencia al crear:** un doble clic o un reintento en "crear historia" o "nuevo capítulo" crea `titulo-2` o un capítulo duplicado. Dos capítulos agregados a la vez chocan con el índice único (ahora el filtro de errores responde 409, pero el capítulo no se crea).
 - **Transacción:** guardar un capítulo actualiza el capítulo y la fecha de la historia en dos pasos.
-- **Ordenar el código:** `LibraryController` y `ProfilesController` consultan la base sin servicio; `StoriesService` (378 líneas) mezcla lectura pública, gestión, portadas y capítulos; `forget()` está copiado en `MeService` y `StoriesService`.
+- **Ordenar el código:** `LibraryController` y `ProfilesController` consultan la base sin servicio.
 
 ## Moderación (después)
 - Regla 18: reportes, bloqueos entre usuarios y registro de acciones de moderación.

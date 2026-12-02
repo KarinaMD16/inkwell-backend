@@ -1,5 +1,5 @@
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, ServiceUnavailableException, type Logger } from '@nestjs/common';
 import { ENV, type Env } from '../config/env.js';
 
 /** Dónde se guardan los archivos subidos. Las pruebas lo reemplazan por uno en memoria. */
@@ -10,6 +10,21 @@ export interface FileStorage {
   removeByUrl(url: string): Promise<void>;
 }
 export const STORAGE = Symbol('STORAGE');
+
+/**
+ * Borra archivos viejos (una portada reemplazada, la foto de una cuenta eliminada). Es limpieza:
+ * lo importante ya quedó guardado, así que si falla no se rompe nada y solo se avisa en el log.
+ */
+export async function removeQuietly(storage: FileStorage, log: Logger, ...urls: (string | null | undefined)[]) {
+  for (const url of urls) {
+    if (!url) continue;
+    try {
+      await storage.removeByUrl(url);
+    } catch (err) {
+      log.warn(`No se pudo borrar ${url}: ${(err as Error).message}`);
+    }
+  }
+}
 
 /**
  * Almacenamiento compatible con S3. Funciona igual con Supabase Storage y con Cloudflare R2:

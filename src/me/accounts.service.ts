@@ -5,7 +5,7 @@ import type { AuthUser } from '../auth/auth.service.js';
 import { DB, type Db } from '../db/db.module.js';
 import { chapters, comments, follows, library, profiles, readingListItems, readingLists, readingPrefs, stories, votes } from '../db/schema.js';
 import { recount, tagIdsOfAuthor } from '../stories/tagging.js';
-import { STORAGE, type FileStorage } from '../storage/storage.js';
+import { removeQuietly, STORAGE, type FileStorage } from '../storage/storage.js';
 
 /**
  * Lo que toca la cuenta entera: borrarla con todo lo suyo y entregarle una copia de sus datos.
@@ -49,14 +49,7 @@ export class AccountsService {
       });
     }
     // Las imágenes se borran al final: si falla, la cuenta ya no existe y solo queda aviso en el log.
-    for (const url of [profile?.avatarUrl, profile?.bannerUrl, ...covers]) {
-      if (!url) continue;
-      try {
-        await this.storage.removeByUrl(url);
-      } catch (err) {
-        this.log.warn(`No se pudo borrar ${url}: ${(err as Error).message}`);
-      }
-    }
+    await removeQuietly(this.storage, this.log, profile?.avatarUrl, profile?.bannerUrl, ...covers);
   }
 
   /** Una copia de todo lo que Inkwell guarda de la persona, para descargar. */

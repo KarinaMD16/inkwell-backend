@@ -74,6 +74,8 @@ export const createStorySchema = z.object({
   spine: story.spine.default({ source: 'color', texture: 'lisa', ornament: 'ninguno' }),
   published: story.published.default(false),
   chatStyle: story.chatStyle.optional(),
+  /** Una por intento de crear (la genera la web): si la misma petición llega dos veces, no se duplica. */
+  requestId: z.uuid().optional(),
 });
 export type CreateStory = z.infer<typeof createStorySchema>;
 
@@ -127,11 +129,13 @@ export const createChapterSchema = z.object({
   content: chapter.content.default([]),
   /** true publica ahora; false lo deja como borrador. */
   publish: z.boolean().default(false),
+  /** Una por intento de crear (la genera la web): si la misma petición llega dos veces, no se duplica. */
+  requestId: z.uuid().optional(),
 });
 export type CreateChapter = z.infer<typeof createChapterSchema>;
 
 /**
- * Una tanda de capítulos del importador (ver StoriesService.importChapters). Siempre como borradores:
+ * Una tanda de capítulos del importador (ver ChaptersService.importChapters). Siempre como borradores:
  * quien escribe los revisa y publica después. `from` es el número que debe tocarle al primero.
  */
 export const importChaptersSchema = z.strictObject({

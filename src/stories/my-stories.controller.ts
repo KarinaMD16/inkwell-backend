@@ -9,7 +9,9 @@ import {
   type ChapterOrder, type PublishChapter, type UpdateChapter, type UpdateStory, type VersionCopy,
 } from './stories.schemas.js';
 import { ChapterVersionsService } from './chapter-versions.service.js';
-import { StoriesService } from './stories.service.js';
+import { ChaptersService } from './chapters.service.js';
+import { MyStoriesService } from './my-stories.service.js';
+import { StoryImagesService } from './story-images.service.js';
 
 const Id = () => Param('id', new ParseUUIDPipe());
 const VersionId = () => Param('versionId', new ParseUUIDPipe());
@@ -22,86 +24,88 @@ const VersionId = () => Param('versionId', new ParseUUIDPipe());
 @UseGuards(AuthGuard)
 export class MyStoriesController {
   constructor(
-    @Inject(StoriesService) private readonly stories: StoriesService,
+    @Inject(MyStoriesService) private readonly myStories: MyStoriesService,
+    @Inject(StoryImagesService) private readonly images: StoryImagesService,
+    @Inject(ChaptersService) private readonly chapters: ChaptersService,
     @Inject(ChapterVersionsService) private readonly versions: ChapterVersionsService,
   ) {}
 
   /** Tus historias, incluidas las que aún no publicaste. */
   @Get()
   list(@CurrentUser() user: AuthUser) {
-    return this.stories.listMine(user.id);
+    return this.myStories.listMine(user.id);
   }
 
   /** La ficha completa y todos sus capítulos, cada uno con su estado: borrador, programado o publicado. */
   @Get(':slug')
   get(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
-    return this.stories.manage(user.id, slug);
+    return this.myStories.manage(user.id, slug);
   }
 
   /** Cambia los detalles: título, géneros, etiquetas, clasificación, estado… `published: false` la esconde entera. */
   @Patch(':slug')
   update(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body(new ZodPipe(updateStorySchema)) body: UpdateStory) {
-    return this.stories.update(user.id, slug, body);
+    return this.myStories.update(user.id, slug, body);
   }
 
   @Delete(':slug')
   @HttpCode(204)
   remove(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
-    return this.stories.remove(user.id, slug);
+    return this.myStories.remove(user.id, slug);
   }
 
   @Put(':slug/cover')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @upload()
   setCover(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @UploadedFile() file?: UploadedImage) {
-    return this.stories.setCover(user.id, slug, need(file));
+    return this.images.setCover(user.id, slug, need(file));
   }
 
   @Delete(':slug/cover')
   removeCover(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
-    return this.stories.removeCover(user.id, slug);
+    return this.images.removeCover(user.id, slug);
   }
 
   @Put(':slug/spine')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @upload()
   setSpine(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @UploadedFile() file?: UploadedImage) {
-    return this.stories.setSpine(user.id, slug, need(file));
+    return this.images.setSpine(user.id, slug, need(file));
   }
 
   @Delete(':slug/spine')
   removeSpine(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
-    return this.stories.removeSpine(user.id, slug);
+    return this.images.removeSpine(user.id, slug);
   }
 
   // ----- capítulos: se identifican por id, porque el número cambia al reordenar -----
 
   @Put(':slug/chapters/order')
   reorder(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body(new ZodPipe(orderSchema)) body: ChapterOrder) {
-    return this.stories.reorder(user.id, slug, body);
+    return this.chapters.reorder(user.id, slug, body);
   }
 
   @Get(':slug/chapters/:id')
   chapter(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Id() id: string) {
-    return this.stories.getMyChapter(user.id, slug, id);
+    return this.chapters.getMyChapter(user.id, slug, id);
   }
 
   @Patch(':slug/chapters/:id')
   save(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Id() id: string, @Body(new ZodPipe(updateChapterSchema)) body: UpdateChapter) {
-    return this.stories.updateChapter(user.id, slug, id, body);
+    return this.chapters.updateChapter(user.id, slug, id, body);
   }
 
   /** Publica ya o, con `at`, programa para esa fecha. */
   @Post(':slug/chapters/:id/publish')
   @HttpCode(200)
   publish(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Id() id: string, @Body(new ZodPipe(publishSchema)) body: PublishChapter) {
-    return this.stories.publishChapter(user.id, slug, id, body);
+    return this.chapters.publishChapter(user.id, slug, id, body);
   }
 
   @Post(':slug/chapters/:id/unpublish')
   @HttpCode(200)
   unpublish(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Id() id: string) {
-    return this.stories.unpublishChapter(user.id, slug, id);
+    return this.chapters.unpublishChapter(user.id, slug, id);
   }
 
   // ----- historial de versiones de un capítulo -----
@@ -133,6 +137,6 @@ export class MyStoriesController {
   @Delete(':slug/chapters/:id')
   @HttpCode(204)
   removeChapter(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Id() id: string) {
-    return this.stories.removeChapter(user.id, slug, id);
+    return this.chapters.removeChapter(user.id, slug, id);
   }
 }
