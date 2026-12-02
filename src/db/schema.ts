@@ -87,6 +87,9 @@ export const profiles = pgTable('profiles', {
   birthdate: date('birthdate'),
   /** Quiere ver +18. Solo cuenta si es mayor de edad (ver visibility/visibility.ts). Privado, como la fecha. */
   showMature: boolean('show_mature').notNull().default(false),
+  /** Versión de Términos y Privacidad que aceptó (ver me/terms.ts) y cuándo. null = todavía no los aceptó. */
+  termsVersion: text('terms_version'),
+  termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
   /** Lo que le gusta leer (géneros y fanfic), elegido en la bienvenida. Privado: sirve para recomendar. */
   interests: textArray('interests'),
   /** lector, moderador o admin. Ver ROLES. */
