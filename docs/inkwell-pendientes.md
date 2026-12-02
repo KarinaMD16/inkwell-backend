@@ -42,6 +42,11 @@
 - La vista previa pinta el manuscrito entero de una vez: con manuscritos muy largos (más de ~300 000 palabras) puede tardar en abrir; si pasa, virtualizar la lista.
 - Al arrastrar un capítulo en el índice, la lista no se desplaza sola al llegar al borde de la pantalla.
 
+## Plantilla de post de red social
+- Las imágenes de los posts se borran al eliminar la historia o la cuenta (todo `posts/<historia>/`), pero no al quitarlas de un capítulo (pueden seguir en el historial de versiones). Falta una limpieza que borre las que ya no use ningún capítulo ni versión.
+- Las imágenes de los posts todavía no entran al flujo de reportes.
+- Los avatares de los usuarios del post son la inicial con color; si se quiere, se podría tomar la foto del personaje cuando exista el reparto con fichas.
+
 ## Moodboard musical
 - "Abrir en Lyric Island" está deshabilitado sin explicar por qué ni cuándo estará.
 

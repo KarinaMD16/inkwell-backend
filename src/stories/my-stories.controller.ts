@@ -57,6 +57,14 @@ export class MyStoriesController {
     return this.stories.setCover(user.id, slug, need(file));
   }
 
+  /** Imagen de un post de red social del editor. Devuelve `{ url }`; queda en el capítulo al guardarlo. */
+  @Post(':slug/images')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @upload()
+  addPostImage(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @UploadedFile() file?: UploadedImage) {
+    return this.stories.addPostImage(user.id, slug, need(file));
+  }
+
   @Delete(':slug/cover')
   removeCover(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
     return this.stories.removeCover(user.id, slug);

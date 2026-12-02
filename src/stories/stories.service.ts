@@ -15,11 +15,17 @@ import { recount, saveTags, tagIdsOf, type Tagged, type Tx } from './tagging.js'
 
 type StoryRow = typeof stories.$inferSelect;
 
+/** Carpeta del almacenamiento para cada imagen de una historia. */
+const FOLDER = { cover: 'covers', spine: 'spines', post: 'posts' } as const;
+/** Donde viven las imágenes de los posts de una historia. */
+export const postImagesPrefix = (storyId: string) => `${FOLDER.post}/${storyId}/`;
+
 const stateOf = (publishedAt: Date | null) => (!publishedAt ? 'borrador' : publishedAt > new Date() ? 'programado' : 'publicado');
 
 export function countWords(content: Block[]): number {
   const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
-  return content.reduce((n, b) => n + (b.type === 'chat' ? b.messages.reduce((m, msg) => m + words(msg.text), 0) : words(b.text)), 0);
+  const sum = (list: { text: string }[]) => list.reduce((m, x) => m + words(x.text), 0);
+  return content.reduce((n, b) => n + (b.type === 'chat' ? sum(b.messages) : words(b.text) + (b.type === 'post' ? sum(b.comments ?? []) : 0)), 0);
 }
 
 /** Un fanfic sin fandom no se puede encontrar por fandom: se pide siempre. */
@@ -242,6 +248,16 @@ export class StoriesService {
     });
     await this.forget(story.coverUrl);
     await this.forget(story.spineUrl);
+    await this.forgetPostImages(story.id);
+  }
+
+  /** Las imágenes de los posts de una historia (al borrarla). Es limpieza: si falla, solo se avisa en el log. */
+  private async forgetPostImages(storyId: string) {
+    try {
+      await this.storage.removePrefix(postImagesPrefix(storyId));
+    } catch (err) {
+      this.log.warn(`No se pudieron borrar las imágenes de posts de ${storyId}: ${(err as Error).message}`);
+    }
   }
 
   /** Sube una portada nueva (queda en 800×1200 WebP) y borra la anterior. */
@@ -279,10 +295,33 @@ export class StoriesService {
     return { spineImage: null, spine };
   }
 
+  /**
+   * Sube la imagen de un post de red social (queda cuadrada, 1080×1080 WebP) y devuelve su URL. El editor
+   * la pone en el bloque; se guarda con el capítulo, y solo se aceptan imágenes de la misma historia.
+   */
+  async addPostImage(userId: string, slug: string, file: Buffer) {
+    const story = await this.owned(userId, slug);
+    return { url: await this.storeImage(story.id, 'post', file) };
+  }
+
+  /**
+   * Las imágenes de los posts de un capítulo tienen que ser nuestras y de esta historia (subidas con
+   * addPostImage). Así nadie mete una imagen de otro sitio (que podría rastrear a quien lee) ni una
+   * de otra historia.
+   */
+  private checkPostImages(storyId: string, content: Block[] | undefined) {
+    for (const b of content ?? []) {
+      if (b.type !== 'post' || !b.image) continue;
+      if (!this.storage.keyOf(b.image)?.startsWith(postImagesPrefix(storyId))) {
+        throw new BadRequestException('La imagen de un post tiene que subirse desde el editor de esta historia. Quítala y vuelve a subirla.');
+      }
+    }
+  }
+
   /** Procesa la imagen (ver processImage) y la guarda con un nombre propio, nunca el del archivo. */
-  private async storeImage(storyId: string, kind: 'cover' | 'spine', file: Buffer) {
+  private async storeImage(storyId: string, kind: keyof typeof FOLDER, file: Buffer) {
     const webp = await processImage(file, kind);
-    const key = `${kind === 'cover' ? 'covers' : 'spines'}/${storyId}/${Date.now().toString(36)}-${randomBytes(4).toString('hex')}.webp`;
+    const key = `${FOLDER[kind]}/${storyId}/${Date.now().toString(36)}-${randomBytes(4).toString('hex')}.webp`;
     return this.storage.put(key, webp, 'image/webp');
   }
 
@@ -332,6 +371,7 @@ export class StoriesService {
 
   async addChapter(userId: string, slug: string, input: CreateChapter) {
     const story = await this.owned(userId, slug);
+    this.checkPostImages(story.id, input.content);
     return this.db.transaction(async (tx) => {
       const [{ last }] = await tx.select({ last: sql<number>`coalesce(max(${chapters.n}), 0)`.mapWith(Number) }).from(chapters).where(eq(chapters.storyId, story.id));
       const [created] = await tx
@@ -360,6 +400,7 @@ export class StoriesService {
   async importChapters(userId: string, slug: string, input: ImportChapters) {
     const story = await this.owned(userId, slug);
     const { from, chapters: list } = input;
+    for (const c of list) this.checkPostImages(story.id, c.content);
     return this.db.transaction(async (tx) => {
       // Bloquea la historia para que dos tandas a la vez no calculen el mismo número.
       await tx.select({ id: stories.id }).from(stories).where(eq(stories.id, story.id)).for('update');
@@ -389,6 +430,7 @@ export class StoriesService {
   async updateChapter(userId: string, slug: string, id: string, input: UpdateChapter) {
     const story = await this.owned(userId, slug);
     const { revision, keepVersion: forceCopy, ...patch } = input;
+    this.checkPostImages(story.id, patch.content);
     const now = new Date();
     const saved = await this.db.transaction(async (tx) => {
       const [current] = await tx.select().from(chapters).where(and(eq(chapters.id, id), eq(chapters.storyId, story.id))).for('update');

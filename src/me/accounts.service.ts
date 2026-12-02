@@ -4,6 +4,7 @@ import { ACCOUNT_ADMIN, type AccountAdmin } from '../auth/auth-admin.js';
 import type { AuthUser } from '../auth/auth.service.js';
 import { DB, type Db } from '../db/db.module.js';
 import { chapters, comments, follows, library, profiles, readingListItems, readingLists, readingPrefs, stories, votes } from '../db/schema.js';
+import { postImagesPrefix } from '../stories/stories.service.js';
 import { recount, tagIdsOfAuthor } from '../stories/tagging.js';
 import { STORAGE, type FileStorage } from '../storage/storage.js';
 
@@ -32,8 +33,8 @@ export class AccountsService {
    */
   async delete(id: string, { eraseComments = false }: { eraseComments?: boolean } = {}): Promise<void> {
     const [profile] = await this.db.select().from(profiles).where(eq(profiles.id, id));
-    const covers = (await this.db.select({ cover: stories.coverUrl, spine: stories.spineUrl }).from(stories).where(eq(stories.authorId, id)))
-      .flatMap((r) => [r.cover, r.spine]);
+    const own = await this.db.select({ id: stories.id, cover: stories.coverUrl, spine: stories.spineUrl }).from(stories).where(eq(stories.authorId, id));
+    const covers = own.flatMap((r) => [r.cover, r.spine]);
     // Primero la cuenta: sin ella nadie puede volver a entrar. Si después fallara la base, el perfil
     // huérfano lo limpia `npm run db:limpiar-muestra` (busca perfiles sin cuenta).
     await this.accounts.deleteUser(id);
@@ -55,6 +56,13 @@ export class AccountsService {
         await this.storage.removeByUrl(url);
       } catch (err) {
         this.log.warn(`No se pudo borrar ${url}: ${(err as Error).message}`);
+      }
+    }
+    for (const story of own) {
+      try {
+        await this.storage.removePrefix(postImagesPrefix(story.id));
+      } catch (err) {
+        this.log.warn(`No se pudieron borrar las imágenes de posts de ${story.id}: ${(err as Error).message}`);
       }
     }
   }

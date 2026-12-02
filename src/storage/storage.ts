@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ENV, type Env } from '../config/env.js';
 
@@ -8,6 +8,10 @@ export interface FileStorage {
   put(key: string, body: Buffer, contentType: string): Promise<string>;
   /** Borra un archivo a partir de su URL pública. Ignora URLs que no son de este almacenamiento. */
   removeByUrl(url: string): Promise<void>;
+  /** Borra todos los archivos cuya clave empieza con `prefix` (p. ej., las imágenes de posts de una historia). */
+  removePrefix(prefix: string): Promise<void>;
+  /** La clave de un archivo a partir de su URL pública, o null si la URL no es de este almacenamiento. */
+  keyOf(url: string): string | null;
 }
 export const STORAGE = Symbol('STORAGE');
 
@@ -50,8 +54,29 @@ export class S3Storage implements FileStorage {
   }
 
   async removeByUrl(url: string): Promise<void> {
-    if (!this.client || !url.startsWith(`${this.publicUrl}/`)) return;
-    const key = decodeURIComponent(url.slice(this.publicUrl.length + 1));
+    const key = this.keyOf(url);
+    if (!this.client || !key) return;
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+
+  async removePrefix(prefix: string): Promise<void> {
+    if (!this.client) return;
+    // De a 1000 (el máximo de S3 por llamada) hasta que no quede ninguno.
+    for (;;) {
+      const list = await this.client.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, MaxKeys: 1000 }));
+      const keys = (list.Contents ?? []).flatMap((o) => (o.Key ? [{ Key: o.Key }] : []));
+      if (!keys.length) return;
+      await this.client.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: keys, Quiet: true } }));
+      if (!list.IsTruncated) return;
+    }
+  }
+
+  keyOf(url: string): string | null {
+    if (!this.publicUrl || !url.startsWith(`${this.publicUrl}/`)) return null;
+    try {
+      return decodeURIComponent(url.slice(this.publicUrl.length + 1));
+    } catch {
+      return null;
+    }
   }
 }
